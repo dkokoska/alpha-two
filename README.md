@@ -11,11 +11,14 @@
 
   <p>
     <a href="https://dkokoska.github.io/alpha-two/"><strong>Launch Live Browser Demo</strong></a> ·
+    <a href="#screenshots">Screenshots</a> ·
     <a href="#quick-start">Quick Start</a> ·
     <a href="#features">Features</a> ·
     <a href="#configuration--data">Configuration &amp; Data</a>
   </p>
 </div>
+
+![Alpha — Quantitative Equity Terminal Home](docs/screenshots/01-alpha-home.png)
 
 ---
 
@@ -33,6 +36,37 @@
 | **Alpha Academy** | Built-in formula explanations, Ticker Lab, and metric explainers wired directly from Stock Detail |
 | **Optional Local & Cloud AI** | On-demand AI memos, portfolio audits, and **Metis** mentor with Live Voice (`Ctrl+K`). Works with local **Ollama / llama-server** (strict privacy mode) or **Gemini 4** (`gemini-helium`, `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`, `gemini-4-live`) |
 | **Dark-Native Terminal UX** | **15 dark themes**, mobile-ready PWA layout, **`/` or `Ctrl+J`** Quick Jump, `g h/p/s/t/a/e/m/n` chords, and **`?`** Keyboard Shortcuts sheet |
+
+---
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Stock Detail &amp; Guardrails</strong><br/>
+      <sub>Sticky position badge, falling-knife guardrails, fundamentals, interactive OHLCV candlestick chart &amp; Markdown/PDF tearsheet export</sub><br/><br/>
+      <img src="docs/screenshots/02-alpha-detail.png" alt="Alpha Stock Detail and Guardrails" />
+    </td>
+    <td width="50%" valign="top">
+      <strong>Target Lock — PT Valuation Workbench</strong><br/>
+      <sub>Multi-method Bear / Base / Bull valuation engine with peer overrides, cyclical haircuts &amp; margin-of-safety calibration</sub><br/><br/>
+      <img src="docs/screenshots/03-alpha-target-lock.png" alt="Alpha Target Lock PT Valuation Workbench" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Screening Room — GARP + Technical Scoring</strong><br/>
+      <sub>Composite Valuation, Growth, Health &amp; Technical pillar ranking with signal tiers and customizable weights</sub><br/><br/>
+      <img src="docs/screenshots/04-alpha-screening.png" alt="Alpha Screening Room" />
+    </td>
+    <td width="50%" valign="top">
+      <strong>Portfolio Manager &amp; Rebalancer</strong><br/>
+      <sub>Sleeves, target-weight allocation drift, cash guardrails, Playbook swap simulator, CSV import/export &amp; SQLite backup</sub><br/><br/>
+      <img src="docs/screenshots/05-alpha-portfolio.png" alt="Alpha Portfolio Manager and Rebalancer" />
+    </td>
+  </tr>
+</table>
 
 ---
 
