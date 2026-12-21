@@ -6,6 +6,7 @@
   <p>
     <a href="https://github.com/dkokoska/alpha-two/actions/workflows/ci.yml"><img src="https://github.com/dkokoska/alpha-two/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
     <a href="https://dkokoska.github.io/alpha-two/"><img src="https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-1d4ed8?logo=githubpages&logoColor=white" alt="Live Demo" /></a>
+    <a href="https://github.com/dkokoska/alpha-two/pkgs/container/alpha-two"><img src="https://img.shields.io/badge/GHCR-ghcr.io%2Fdkokoska%2Falpha--two-0ea5e9?logo=docker&logoColor=white" alt="GHCR Docker Image" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-0e7490" alt="MIT License" /></a>
   </p>
 
@@ -78,6 +79,10 @@ Open **[https://dkokoska.github.io/alpha-two/](https://dkokoska.github.io/alpha-
 
 ### 2. Docker (One Command)
 ```bash
+# Run the prebuilt image (no local build required)
+docker run -d --name alpha -p 8085:8085 -v alpha_data:/data ghcr.io/dkokoska/alpha-two:latest
+
+# Or build locally with Docker Compose
 cp .env.example .env  # optional
 docker compose up --build
 ```
