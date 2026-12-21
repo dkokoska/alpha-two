@@ -1,0 +1,57 @@
+# Databases & local data
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+*.xlsx
+.run/
+photos_vault/
+chef_media/
+sidequest_maps/
+sidequest_icons/
+*_media/
+*_covers/
+tools/sidequest-ue-extract/bin/
+tools/sidequest-ue-extract/obj/
+tools/sidequest-ue-extract/exports/
+tools/sidequest-ue-extract/*.dll
+tools/sidequest-ue-extract/*.usmap
+
+# Environment & secrets
+.env
+.env.*
+.watchroom_adbkey*
+.watchroom_googletv_*.pem
+.watchroom_appletv_*
+
+# Python / Virtualenv / Tests
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# Node / Frontend builds
+node_modules/
+dist/
+dist-demo/
+dist-alpha/
+dist-alpha-demo/
+.vite/
+*.tsbuildinfo
+
+# OS / Editor / Logs
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+.idea/
+
+# Lean 4
+backend/lean_guardrails/.lake/
