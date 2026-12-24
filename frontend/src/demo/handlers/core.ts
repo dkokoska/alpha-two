@@ -33,6 +33,7 @@ import type {
   SpotifyTrackItem,
   SystemSettingsResponse,
   SystemSettingsUpdate,
+  SystemVitalsResponse,
 } from "../../core/types";
 import { getDemoPhotoUrl } from "../demoMedia";
 import {
@@ -995,6 +996,66 @@ export function handleCoreDemoRequest(req: DemoParsedRequest): unknown | undefin
     return res;
   }
 
+  if (path === "/api/system/vitals") {
+    const t = Date.now() / 1000;
+    const wave = (amp: number, period: number, phase = 0) =>
+      Math.sin((t / period) * Math.PI * 2 + phase) * amp;
+    const cpuPct = Math.max(2, Math.min(95, Number((11.5 + wave(6.5, 19) + wave(2.5, 7, 1.1)).toFixed(1))));
+    const memUsed = Number((29.2 + wave(0.4, 37)).toFixed(1));
+    const memTotal = 64.0;
+    const gpuUtil = Math.max(1, Math.min(98, Number((12 + wave(7, 17, 0.7)).toFixed(1))));
+    const gpuTemp = Number((31.2 + wave(2.4, 29, 0.3)).toFixed(1));
+    const vramUsed = Number((10.4 + wave(0.3, 41)).toFixed(1));
+    const vramTotal = 32.0;
+    const vitals: SystemVitalsResponse = {
+      sampled_at: nowIso(),
+      cpu: { percent: cpuPct, freq_ghz: 4.7, cores_logical: 24 },
+      memory: { used_gb: memUsed, total_gb: memTotal, percent: Number(((memUsed / memTotal) * 100).toFixed(1)) },
+      gpu: {
+        name: "NVIDIA GeForce RTX 5090",
+        short_name: "RTX 5090",
+        util_pct: gpuUtil,
+        temp_c: gpuTemp,
+        vram_used_gb: vramUsed,
+        vram_total_gb: vramTotal,
+        vram_pct: Number(((vramUsed / vramTotal) * 100).toFixed(1)),
+        power_w: Number((62 + gpuUtil * 1.4).toFixed(1)),
+        power_limit_w: 575,
+      },
+      disks: [
+        { label: "/", mountpoint: "/", used_gb: 412.6, total_gb: 1862.0, free_gb: 1449.4, percent: 22.2 },
+        { label: "/data", mountpoint: "/data", used_gb: 1840.2, total_gb: 3726.0, free_gb: 1885.8, percent: 49.4 },
+        { label: "/archive", mountpoint: "/archive", used_gb: 690.5, total_gb: 1862.0, free_gb: 1171.5, percent: 37.1 },
+      ],
+      disk_io: {
+        read_mb_s: Number(Math.max(0, 1.8 + wave(1.4, 11, 0.4)).toFixed(2)),
+        write_mb_s: Number(Math.max(0, 0.6 + wave(0.5, 13, 1.8)).toFixed(2)),
+      },
+      network: {
+        name: "Ethernet 2",
+        send_kbps: Number(Math.max(8, 42 + wave(28, 9, 0.2)).toFixed(1)),
+        recv_kbps: Number(Math.max(16, 128 + wave(85, 7, 1.4)).toFixed(1)),
+      },
+      ollama: {
+        enabled: true,
+        url: "http://127.0.0.1:11434",
+        host_label: "localhost",
+        reachable: true,
+        configured_model: "gemma4:26b",
+        loaded_models: [
+          {
+            name: "gemma4:26b",
+            vram_gb: 18.73,
+            gpu_pct: 100,
+            context_length: 32768,
+            expires_at: new Date(Date.now() + 28 * 60_000).toISOString(),
+          },
+        ],
+      },
+    };
+    return vitals;
+  }
+
   if (path === "/api/system/jobs") {
     return st.jobs;
   }
@@ -1075,7 +1136,7 @@ export function handleCoreDemoRequest(req: DemoParsedRequest): unknown | undefin
       connected: true,
       client_id_masked: "demo••••spotify",
       has_client_secret: true,
-      redirect_uri: "http://127.0.0.1:8080/callback",
+      redirect_uri: "http://127.0.0.1:8000/callback",
       user_id: "credenza-demo",
       user_display_name: "Demo Studio Listener",
       user_product: "premium",
