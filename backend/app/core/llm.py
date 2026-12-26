@@ -835,6 +835,7 @@ def _call_local_llm_json(
     parts_payload: List[Dict[str, Any]],
     temperature: float = 0.2,
     timeout: int = 45,
+    disable_thinking: bool = False,
 ) -> Dict[str, Any]:
     clean_url = validate_local_llm_url(base_url)
     has_inline = any(isinstance(p, dict) and isinstance(p.get("inlineData"), dict) for p in parts_payload)
@@ -875,7 +876,7 @@ def _call_local_llm_json(
         "response_format": {"type": "json_object"},
         "messages": [{"role": "user", "content": msg_content}],
     }
-    if is_bg:
+    if is_bg or disable_thinking:
         req_body["reasoning_effort"] = "none"
     try:
         with _track_local_llm_call():
@@ -1185,6 +1186,7 @@ def call_local_loaded_json(
     *,
     temperature: float = 0.2,
     timeout: int = 60,
+    disable_thinking: bool = False,
 ) -> Tuple[Dict[str, Any], str]:
     """Run a JSON prompt strictly against the currently loaded local model (no VRAM swaps)."""
     cfg = get_core_settings(conn)
@@ -1201,6 +1203,7 @@ def call_local_loaded_json(
         [{"text": prompt}],
         temperature=temperature,
         timeout=timeout,
+        disable_thinking=disable_thinking,
     )
     return parsed, f"local:{model_id}"
 
