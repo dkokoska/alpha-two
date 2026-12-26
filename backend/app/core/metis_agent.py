@@ -3511,9 +3511,40 @@ def _url_domain_label(url: str) -> str:
 
 
 def _duckduckgo_snippet_search(query: str, max_results: int = 5) -> List[Dict[str, str]]:
-    """Keyless snippet-only web search via DuckDuckGo (no arbitrary webpage scraping)."""
+    """Keyless snippet-only web search (local Atlas Scraper SearXNG first, DuckDuckGo fallback)."""
+    import os
+
     results: List[Dict[str, str]] = []
     seen_urls: set[str] = set()
+
+    atlas_scraper_url = os.environ.get("ATLAS_SCRAPER_URL", "").strip().rstrip("/")
+    if atlas_scraper_url:
+        try:
+            s_resp = requests.get(
+                f"{atlas_scraper_url}/v1/search",
+                params={"q": query, "limit": max_results, "app_name": "credenza"},
+                timeout=8,
+            )
+            if s_resp.status_code == 200:
+                s_payload = s_resp.json()
+                raw_items = s_payload.get("results") if isinstance(s_payload, dict) else []
+                for item in raw_items or []:
+                    if len(results) >= max_results:
+                        break
+                    if not isinstance(item, dict):
+                        continue
+                    clean_url = _clean_public_web_url(str(item.get("url") or ""))
+                    if not clean_url or clean_url in seen_urls:
+                        continue
+                    seen_urls.add(clean_url)
+                    title = re.sub(r"\s+", " ", str(item.get("title") or "")).strip() or _url_domain_label(clean_url)
+                    snippet = re.sub(r"\s+", " ", str(item.get("snippet") or "")).strip()[:280]
+                    results.append({"title": title, "url": clean_url, "snippet": snippet})
+                if results:
+                    return results
+        except Exception:
+            pass
+
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) CredenzaMetis/1.0"}
 
     try:

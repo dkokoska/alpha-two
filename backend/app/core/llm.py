@@ -867,12 +867,16 @@ def _call_local_llm_json(
             str(p.get("text") or "") for p in parts_payload if isinstance(p, dict) and p.get("text")
         ).strip()
 
-    req_body = {
+    is_bg = bool(_BACKGROUND_LOCAL_SCOPE.get())
+    req_body: Dict[str, Any] = {
         "model": model_id,
         "temperature": temperature,
+        "max_tokens": 6144 if is_bg else 8192,
         "response_format": {"type": "json_object"},
         "messages": [{"role": "user", "content": msg_content}],
     }
+    if is_bg:
+        req_body["reasoning_effort"] = "none"
     try:
         with _track_local_llm_call():
             resp = requests.post(
