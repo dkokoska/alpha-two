@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 from .database import register_schema_initializer
+from .runtime_scope import is_alpha_standalone, is_briefcase_standalone
 
 DEFAULT_METIS_CONFIG: Dict[str, Any] = {
     "enabled": True,
@@ -104,6 +105,44 @@ def _mask_secret(raw: str) -> str:
 
 
 def _starter_memories() -> List[Dict[str, Any]]:
+    if is_briefcase_standalone():
+        return [
+            {
+                "category": "analysis_rule",
+                "title": "Corroborate Before Escalating",
+                "content": "Cross-check single-source OSINT claims against GDELT, ADS-B telemetry, physical hazards, or prediction odds before upgrading threat posture.",
+                "importance": 5,
+                "pinned": 1,
+                "source": "seed",
+            },
+            {
+                "category": "watch_focus",
+                "title": "Track Chokepoints & Physical Telemetry",
+                "content": "Prioritize maritime chokepoints, GNSS jamming clusters, subsea/grid alerts, and active investigation dossiers.",
+                "importance": 4,
+                "pinned": 1,
+                "source": "seed",
+            },
+        ]
+    if is_alpha_standalone():
+        return [
+            {
+                "category": "investing_rule",
+                "title": "Disciplined GARP & Buy-Zone Entry",
+                "content": "Challenge chasing extended breakouts above Pre-Buy entry targets or letting a single equity exceed target portfolio weight without a clear thesis.",
+                "importance": 5,
+                "pinned": 1,
+                "source": "seed",
+            },
+            {
+                "category": "retirement",
+                "title": "Cash Buffer & Sequence-of-Returns Discipline",
+                "content": "Keep retirement withdrawal plans grounded in a durable cash reserve and sequence-of-returns risk management.",
+                "importance": 5,
+                "pinned": 1,
+                "source": "seed",
+            },
+        ]
     return [
         {
             "category": "investing_rule",
@@ -250,15 +289,34 @@ def init_metis_schema(conn: sqlite3.Connection) -> None:
     ).fetchone()
     if phrases_seeded_row is None:
         now_p = datetime.now(timezone.utc).isoformat()
-        starter_phrases = [
-            ("Morning Brief", "Good morning, Metis", "all", 10),
-            ("Day Wrap", "How was our day, Metis?", "all", 20),
-            ("My Tasks Today", "List my overdue, due today, and Top 3 tasks.", "all", 30),
-            ("Stress-Test Trade", "Stress-test buying ", "alpha", 40),
-            ("Antechamber Check", "Which Antechamber setups are closest to strike price right now?", "alpha", 50),
-            ("Briefcase Pulse", "Give me a crisp Briefcase theater and homeland pulse.", "briefcase", 60),
-            ("Tonight's Dinner", "What's on the Chef plan for dinner tonight and do I need to thaw anything?", "chef", 70),
-        ]
+        if is_briefcase_standalone():
+            starter_phrases = [
+                ("Morning Brief", "Good morning, Metis", "all", 10),
+                ("Day Wrap", "How was our day, Metis?", "all", 20),
+                ("My Tasks Today", "List my overdue, due today, and Top 3 tasks.", "all", 30),
+                ("Briefcase Pulse", "Give me a crisp Briefcase theater and homeland pulse.", "briefcase", 40),
+                ("Watch Alerts", "Summarize active Briefcase keyword watch alerts and top escalations.", "briefcase", 50),
+                ("Open Dossiers", "Review my active investigation dossiers and corroboration gaps.", "briefcase", 60),
+            ]
+        elif is_alpha_standalone():
+            starter_phrases = [
+                ("Morning Brief", "Good morning, Metis", "all", 10),
+                ("Day Wrap", "How was our day, Metis?", "all", 20),
+                ("My Tasks Today", "List my overdue, due today, and Top 3 tasks.", "all", 30),
+                ("Stress-Test Trade", "Stress-test buying ", "alpha", 40),
+                ("Antechamber Check", "Which Antechamber setups are closest to strike price right now?", "alpha", 50),
+                ("Playbook Audit", "/playbook", "alpha", 60),
+            ]
+        else:
+            starter_phrases = [
+                ("Morning Brief", "Good morning, Metis", "all", 10),
+                ("Day Wrap", "How was our day, Metis?", "all", 20),
+                ("My Tasks Today", "List my overdue, due today, and Top 3 tasks.", "all", 30),
+                ("Stress-Test Trade", "Stress-test buying ", "alpha", 40),
+                ("Antechamber Check", "Which Antechamber setups are closest to strike price right now?", "alpha", 50),
+                ("Briefcase Pulse", "Give me a crisp Briefcase theater and homeland pulse.", "briefcase", 60),
+                ("Tonight's Dinner", "What's on the Chef plan for dinner tonight and do I need to thaw anything?", "chef", 70),
+            ]
         for lbl, prm, sc, ord_val in starter_phrases:
             conn.execute(
                 """

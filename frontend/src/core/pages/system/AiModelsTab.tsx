@@ -29,6 +29,7 @@ interface Props {
   geminiKeyConfigured: boolean;
   registeredApps: RegisteredAppMeta[];
   standaloneAlpha?: boolean;
+  standaloneBriefcase?: boolean;
   onGoToKeys: () => void;
 }
 
@@ -61,15 +62,27 @@ export const AiModelsTab: React.FC<Props> = ({
   geminiKeyConfigured,
   registeredApps,
   standaloneAlpha = false,
+  standaloneBriefcase = false,
   onGoToKeys,
 }) => {
   const [overridesOpen, setOverridesOpen] = useState(false);
 
   const isAlphaOnly = standaloneAlpha || import.meta.env.VITE_ALPHA_STANDALONE === "true";
+  const isBriefcaseOnly = standaloneBriefcase || import.meta.env.VITE_BRIEFCASE_STANDALONE === "true";
 
   const allAppsForRouting = useMemo(
-    () => [{ id: "metis", name: isAlphaOnly ? "Metis (Alpha Mentor)" : "Metis (Suite Mentor)" }, ...registeredApps],
-    [registeredApps, isAlphaOnly]
+    () => [
+      {
+        id: "metis",
+        name: isAlphaOnly
+          ? "Metis (Alpha Mentor)"
+          : isBriefcaseOnly
+          ? "Metis (Briefcase Assistant)"
+          : "Metis (Suite Mentor)",
+      },
+      ...registeredApps,
+    ],
+    [registeredApps, isAlphaOnly, isBriefcaseOnly]
   );
 
   const activeOverrides = useMemo(
@@ -122,6 +135,8 @@ export const AiModelsTab: React.FC<Props> = ({
               <p className="text-xs text-slate-400 mt-0.5">
                 {isAlphaOnly
                   ? "Route chat, structured JSON tasks, filing/news digests, and local analysis to your local model server"
+                  : isBriefcaseOnly
+                  ? "Route OSINT triage, SitReps, global briefs, dossier synthesis, and Whisper Agent to your local model server"
                   : "Route chat, structured JSON tasks, OSINT triage, and local vision to your local model server"}
               </p>
             </div>

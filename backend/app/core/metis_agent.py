@@ -3937,9 +3937,129 @@ def compose_executive_briefing(
     brief_type: str = "morning",
     now_utc: Optional[datetime] = None,
 ) -> Dict[str, Any]:
-    """Synthesize a suite-wide Morning Brief or End-of-Day Wrap across Alpha, Bargains, Sports, and Gmail."""
+    """Synthesize a suite-wide or standalone-scoped Morning Brief or End-of-Day Wrap."""
     btype = "day_wrap" if str(brief_type or "").strip().lower() in {"day_wrap", "close", "eod", "evening"} else "morning"
     cfg = get_metis_config(conn)
+
+    if is_briefcase_standalone():
+        parts: List[str] = []
+        lead_geo: Optional[str] = None
+        watch_count = 0
+        open_dossiers = 0
+        try:
+            from ..apps.sitroom.crosscheck import (
+                build_theater_crosscheck,
+                load_cached_crosscheck_bundle,
+                load_cached_rss_articles,
+            )
+            from ..apps.sitroom.intel import get_theater_summaries
+            from ..apps.sitroom.theaters import get_regional_theater_ids, get_theater_map
+            from ..apps.sitroom.watches import evaluate_watch_alerts
+
+            cached_arts = load_cached_rss_articles(conn)
+            cached_ext = load_cached_crosscheck_bundle(conn)
+            if cached_arts:
+                watch_matches = list((evaluate_watch_alerts(conn, cached_arts) or {}).get("matches") or [])
+                watch_count = len(watch_matches)
+                tmap = get_theater_map(conn)
+                regional_set = set(get_regional_theater_ids(conn))
+                summaries = get_theater_summaries(conn, force=False)
+                ranked: List[Tuple[int, str]] = []
+                for s in summaries:
+                    tid = s["id"]
+                    if tid not in regional_set:
+                        continue
+                    score = int(s.get("escalation_score") or 0)
+                    if cached_ext is not None:
+                        cc = build_theater_crosscheck(conn, tid, s, tmap.get(tid, {}), cached_ext)
+                        score = max(score, int(cc.get("calibrated_score") or 0))
+                    ranked.append((score, f"{s['name']} ({score}/100)"))
+                ranked.sort(key=lambda x: x[0], reverse=True)
+                if ranked and ranked[0][0] > 0:
+                    lead_geo = ranked[0][1]
+                    top_txt = "; ".join(lbl for _, lbl in ranked[:2])
+                    parts.append(f"Top Theaters: {top_txt}.")
+            if watch_count:
+                parts.append(f"Watch Alerts: {watch_count} active keyword match{'es' if watch_count != 1 else ''}.")
+        except Exception:
+            pass
+
+        try:
+            has_cases = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sitroom_cases'"
+            ).fetchone()
+            if has_cases is not None:
+                open_dossiers = int(
+                    conn.execute(
+                        "SELECT COUNT(*) FROM sitroom_cases WHERE status != 'closed'"
+                    ).fetchone()[0]
+                )
+                if open_dossiers:
+                    parts.append(f"Open Dossiers: {open_dossiers} active case{'s' if open_dossiers != 1 else ''}.")
+        except Exception:
+            pass
+
+        unread_emails: List[Dict[str, Any]] = []
+        if cfg.get("gmail_enabled"):
+            try:
+                unread_emails = list_gmail_messages(conn, unread_only=True, max_results=4)
+            except Exception:
+                unread_emails = []
+        if unread_emails:
+            parts.append(
+                f"Unread Gmail ({len(unread_emails)}): "
+                + "; ".join(str(m.get("subject") or "") for m in unread_emails[:2])
+                + "."
+            )
+
+        task_rollup = {
+            "open_count": 0,
+            "overdue_count": 0,
+            "due_today_count": 0,
+            "upcoming_count": 0,
+            "todo_count": 0,
+            "overdue_items": [],
+            "due_today_items": [],
+            "upcoming_items": [],
+            "todos": [],
+        }
+        try:
+            task_rollup = get_task_rollup_summary(conn, now_utc=now_utc)
+            task_bits: List[str] = []
+            if task_rollup["overdue_count"]:
+                names = ", ".join(str(x["title"]) for x in task_rollup["overdue_items"][:2])
+                task_bits.append(f"{task_rollup['overdue_count']} overdue ({names})")
+            if task_rollup["due_today_count"]:
+                names = ", ".join(str(x["title"]) for x in task_rollup["due_today_items"][:2])
+                task_bits.append(f"{task_rollup['due_today_count']} due today ({names})")
+            if task_rollup["todo_count"]:
+                task_bits.append(f"{task_rollup['todo_count']} open to-do{'s' if task_rollup['todo_count'] != 1 else ''}")
+            if task_bits:
+                parts.append("Tasks: " + "; ".join(task_bits) + ".")
+        except Exception:
+            pass
+
+        if not parts:
+            parts.append("All monitored theaters calm; no cached watch alerts or open dossiers yet.")
+
+        title = (
+            f"Briefcase Day Wrap · {lead_geo or 'Global Watch'}"
+            if btype == "day_wrap"
+            else f"Briefcase Morning Brief · {lead_geo or 'Global Watch'}"
+        )
+        return {
+            "brief_type": btype,
+            "title": title[:160],
+            "body": " ".join(parts)[:1000],
+            "market_tape": {},
+            "tactical_2_5d": {},
+            "portfolio": {},
+            "holding_flags": [],
+            "opportunities": {},
+            "sports": {"live": [], "recent_or_upcoming": []},
+            "unread_emails": [{"subject": m.get("subject"), "from": m.get("from")} for m in unread_emails],
+            "tasks": task_rollup,
+        }
 
     tape: Dict[str, Any] = {}
     try:
@@ -4080,52 +4200,53 @@ def compose_executive_briefing(
     if sp_bits:
         parts.append("My Teams: " + "; ".join(sp_bits[:3]) + ".")
 
-    try:
-        from ..apps.sitroom.crosscheck import (
-            build_theater_crosscheck,
-            load_cached_crosscheck_bundle,
-            load_cached_rss_articles,
-        )
-        from ..apps.sitroom.intel import get_theater_summaries
-        from ..apps.sitroom.theaters import get_regional_theater_ids, get_theater_map
-        from ..apps.sitroom.watches import evaluate_watch_alerts
+    if not is_alpha_standalone():
+        try:
+            from ..apps.sitroom.crosscheck import (
+                build_theater_crosscheck,
+                load_cached_crosscheck_bundle,
+                load_cached_rss_articles,
+            )
+            from ..apps.sitroom.intel import get_theater_summaries
+            from ..apps.sitroom.theaters import get_regional_theater_ids, get_theater_map
+            from ..apps.sitroom.watches import evaluate_watch_alerts
 
-        cached_arts = load_cached_rss_articles(conn)
-        cached_ext = load_cached_crosscheck_bundle(conn)
-        watch_matches = (
-            list((evaluate_watch_alerts(conn, cached_arts) or {}).get("matches") or [])
-            if cached_arts
-            else []
-        )
-        lead_geo: Optional[str] = None
-        if cached_arts:
-            tmap = get_theater_map(conn)
-            regional_set = set(get_regional_theater_ids(conn))
-            summaries = get_theater_summaries(conn, force=False)
-            top_th = None
-            top_score = 0
-            for s in summaries:
-                tid = s["id"]
-                if tid not in regional_set:
-                    continue
-                score = int(s.get("escalation_score") or 0)
-                if cached_ext is not None:
-                    cc = build_theater_crosscheck(conn, tid, s, tmap.get(tid, {}), cached_ext)
-                    score = max(score, int(cc.get("calibrated_score") or 0))
-                if score >= 60 and score > top_score:
-                    top_score = score
-                    top_th = f"{s['name']} ({score}/100)"
-            if top_th:
-                lead_geo = top_th
-        geo_bits = []
-        if lead_geo:
-            geo_bits.append(lead_geo)
-        if watch_matches:
-            geo_bits.append(f"{len(watch_matches)} Watch Alert{'s' if len(watch_matches) != 1 else ''}")
-        if geo_bits:
-            parts.append("Briefcase: " + " · ".join(geo_bits) + ".")
-    except Exception:
-        pass
+            cached_arts = load_cached_rss_articles(conn)
+            cached_ext = load_cached_crosscheck_bundle(conn)
+            watch_matches = (
+                list((evaluate_watch_alerts(conn, cached_arts) or {}).get("matches") or [])
+                if cached_arts
+                else []
+            )
+            lead_geo: Optional[str] = None
+            if cached_arts:
+                tmap = get_theater_map(conn)
+                regional_set = set(get_regional_theater_ids(conn))
+                summaries = get_theater_summaries(conn, force=False)
+                top_th = None
+                top_score = 0
+                for s in summaries:
+                    tid = s["id"]
+                    if tid not in regional_set:
+                        continue
+                    score = int(s.get("escalation_score") or 0)
+                    if cached_ext is not None:
+                        cc = build_theater_crosscheck(conn, tid, s, tmap.get(tid, {}), cached_ext)
+                        score = max(score, int(cc.get("calibrated_score") or 0))
+                    if score >= 60 and score > top_score:
+                        top_score = score
+                        top_th = f"{s['name']} ({score}/100)"
+                if top_th:
+                    lead_geo = top_th
+            geo_bits = []
+            if lead_geo:
+                geo_bits.append(lead_geo)
+            if watch_matches:
+                geo_bits.append(f"{len(watch_matches)} Watch Alert{'s' if len(watch_matches) != 1 else ''}")
+            if geo_bits:
+                parts.append("Briefcase: " + " · ".join(geo_bits) + ".")
+        except Exception:
+            pass
 
     if unread_emails:
         parts.append(
@@ -6451,11 +6572,12 @@ def run_metis_proactive_pulse(
     today_et = et_now.strftime("%Y-%m-%d")
     created_nudges: List[Dict[str, Any]] = []
 
-    # 0. Completed Desk Timer check + due reminders check
-    try:
-        check_and_notify_desk_timer_completion(conn)
-    except Exception:
-        pass
+    # 0. Completed Desk Timer check (full suite only) + due reminders check
+    if not is_alpha_standalone() and not is_briefcase_standalone():
+        try:
+            check_and_notify_desk_timer_completion(conn)
+        except Exception:
+            pass
     try:
         check_and_notify_due_tasks(conn)
     except Exception:
@@ -6483,7 +6605,7 @@ def run_metis_proactive_pulse(
                 severity="info",
                 title=brief["title"],
                 body=brief["body"],
-                action_hash="#/markets",
+                action_hash="#/sitroom/desk" if is_briefcase_standalone() else "#/markets",
             )
             if nudge:
                 created_nudges.append(nudge)
@@ -6521,7 +6643,7 @@ def run_metis_proactive_pulse(
                 severity="info",
                 title=wrap["title"],
                 body=wrap["body"],
-                action_hash="#/portfolio",
+                action_hash="#/sitroom/desk" if is_briefcase_standalone() else "#/portfolio",
             )
             if nudge:
                 created_nudges.append(nudge)
@@ -6529,7 +6651,7 @@ def run_metis_proactive_pulse(
             pass
 
     # 1c. Portfolio Holding Guardrail Nudges
-    if cfg.get("proactive_holding_alerts", True) and not quiet and not (force_brief and req_btype):
+    if not is_briefcase_standalone() and cfg.get("proactive_holding_alerts", True) and not quiet and not (force_brief and req_btype):
         try:
             for fl in _collect_holding_guardrails(conn)[:5]:
                 sym = str(fl["symbol"]).upper()
@@ -6548,7 +6670,7 @@ def run_metis_proactive_pulse(
             pass
 
     # 2. Pre-Buy Zone Nudges
-    if cfg.get("proactive_prebuy_alerts", True) and not (force_brief and req_btype):
+    if not is_briefcase_standalone() and cfg.get("proactive_prebuy_alerts", True) and not (force_brief and req_btype):
         try:
             from ..apps.stocks.prebuy import get_prebuy_summary
 
@@ -6596,7 +6718,7 @@ def run_metis_proactive_pulse(
             pass
 
     # 2b. 2-5D Tactical Market Extreme & Stabilized Bargain Radar Nudges
-    if cfg.get("proactive_prebuy_alerts", True) and not quiet and not (force_brief and req_btype):
+    if not is_briefcase_standalone() and cfg.get("proactive_prebuy_alerts", True) and not quiet and not (force_brief and req_btype):
         try:
             from ..apps.stocks.markets import get_cached_markets_state
             from ..apps.stocks.tactical import compute_tactical_horizon, scan_bargain_radar
@@ -6644,7 +6766,7 @@ def run_metis_proactive_pulse(
             pass
 
     # 3. My Teams Live Game Nudges
-    if cfg.get("proactive_sports_alerts", True) and not quiet and not (force_brief and req_btype):
+    if not is_alpha_standalone() and not is_briefcase_standalone() and cfg.get("proactive_sports_alerts", True) and not quiet and not (force_brief and req_btype):
         try:
             from ..apps.watchroom.sports import get_my_teams_slate
 
@@ -6668,7 +6790,7 @@ def run_metis_proactive_pulse(
             pass
 
     # 4. Chef Proactive Kitchen Prep / Thaw Reminders
-    if not (force_brief and req_btype):
+    if not is_alpha_standalone() and not is_briefcase_standalone() and not (force_brief and req_btype):
         try:
             from ..apps.chef.db import get_chef_connection, init_chef_db, list_meal_plan
             from ..apps.chef.search_engine import build_zero_waste_week_plan
@@ -6729,7 +6851,7 @@ def run_metis_proactive_pulse(
             pass
 
     # 5. Briefcase Geopolitical Watch & Confirmed Escalation Nudges (cached snapshots only)
-    if not (force_brief and req_btype) and not quiet:
+    if not is_alpha_standalone() and not (force_brief and req_btype) and not quiet:
         try:
             from ..apps.sitroom.crosscheck import (
                 build_theater_crosscheck,

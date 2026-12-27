@@ -110,6 +110,8 @@ const NUDGE_CAT_LABELS: Record<string, string> = {
   prebuy: "Pre-Buy Zone",
   tactical_market: "2-5D Outlook",
   bargain_radar: "Bargain Radar",
+  sitroom_watch: "Watch Alert",
+  sitroom_flashpoint: "Confirmed Escalation",
   sports_live: "Live Sports",
   timer: "Desk Timer",
   reminder: "Reminder",
@@ -161,14 +163,35 @@ interface Props {
 
 export type MetisTab = "chat" | "tasks" | "arcade" | "memory" | "comms";
 
-const MEMORY_CATEGORIES = [
-  { value: "investing_rule", label: "Investing Rule" },
-  { value: "retirement", label: "Retirement" },
-  { value: "goal", label: "Goal" },
-  { value: "gaming", label: "Gaming" },
-  { value: "preference", label: "Preference" },
-  { value: "contact", label: "Contact" },
-];
+const IS_STANDALONE_ALPHA = import.meta.env.VITE_ALPHA_STANDALONE === "true";
+const IS_STANDALONE_BRIEFCASE = import.meta.env.VITE_BRIEFCASE_STANDALONE === "true";
+const IS_STANDALONE_APP = IS_STANDALONE_ALPHA || IS_STANDALONE_BRIEFCASE;
+
+const MEMORY_CATEGORIES = IS_STANDALONE_BRIEFCASE
+  ? [
+      { value: "analysis_rule", label: "Analysis Rule" },
+      { value: "watch_focus", label: "Watch Focus" },
+      { value: "source_note", label: "Source Note" },
+      { value: "goal", label: "Goal" },
+      { value: "preference", label: "Preference" },
+      { value: "contact", label: "Contact" },
+    ]
+  : IS_STANDALONE_ALPHA
+  ? [
+      { value: "investing_rule", label: "Investing Rule" },
+      { value: "retirement", label: "Retirement" },
+      { value: "goal", label: "Goal" },
+      { value: "preference", label: "Preference" },
+      { value: "contact", label: "Contact" },
+    ]
+  : [
+      { value: "investing_rule", label: "Investing Rule" },
+      { value: "retirement", label: "Retirement" },
+      { value: "goal", label: "Goal" },
+      { value: "gaming", label: "Gaming" },
+      { value: "preference", label: "Preference" },
+      { value: "contact", label: "Contact" },
+    ];
 
 export const MetisWorkspacePanel: React.FC<Props> = ({
   controller,
@@ -194,7 +217,9 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
 
   // Memory & capture local state
   const [editingMemId, setEditingMemId] = useState<number | null>(null);
-  const [memCat, setMemCat] = useState("investing_rule");
+  const [memCat, setMemCat] = useState(
+    IS_STANDALONE_BRIEFCASE ? "analysis_rule" : "investing_rule"
+  );
   const [memTitle, setMemTitle] = useState("");
   const [memContent, setMemContent] = useState("");
   const [memBusy, setMemBusy] = useState(false);
@@ -207,7 +232,11 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
 
   useEffect(() => {
     if (requestedTab?.tab) {
-      setActiveTab(requestedTab.tab);
+      if (IS_STANDALONE_APP && requestedTab.tab === "arcade") {
+        setActiveTab("chat");
+      } else {
+        setActiveTab(requestedTab.tab);
+      }
     }
   }, [requestedTab]);
 
@@ -937,7 +966,9 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
                 badge: controller.openTaskCount,
                 overdue: overdueTaskCount > 0,
               },
-              { id: "arcade", label: "Arcade", title: "Arcade", icon: Gamepad2, badge: 0, overdue: false },
+              ...(IS_STANDALONE_APP
+                ? []
+                : [{ id: "arcade" as const, label: "Arcade", title: "Arcade", icon: Gamepad2, badge: 0, overdue: false }]),
               {
                 id: "memory",
                 label: "Memory",
@@ -1827,7 +1858,7 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
       )}
 
       {/* TAB 3: GAMING & ARCADE */}
-      {activeTab === "arcade" && (
+      {!IS_STANDALONE_APP && activeTab === "arcade" && (
         <div className="flex-1 min-h-0 overflow-y-auto space-y-3 pr-1">
           {/* Interactive Arcade */}
           <div className={`rounded-xl border ${cls.border} ${cls.sub} p-3.5 space-y-3`}>
@@ -2392,18 +2423,25 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
               {[
-                { label: "Start On Duty by default", val: wakeDefault, set: setWakeDefault },
-                { label: "Wake & nudge chime", val: chimeEnabled, set: setChimeEnabled },
-                { label: "Spoken Desk alerts", val: spokenAlerts, set: setSpokenAlerts },
-                { label: "Enforce Quiet Hours", val: quietEnabled, set: setQuietEnabled },
-                { label: "Morning brief nudge", val: proMorning, set: setProMorning },
-                { label: "After-close Day Wrap", val: proCloseWrap, set: setProCloseWrap },
-                { label: "Holding guardrail alerts", val: proHoldings, set: setProHoldings },
-                { label: "Pre-Buy zone alerts", val: proPrebuy, set: setProPrebuy },
-                { label: "Live team game alerts", val: proSports, set: setProSports },
-                { label: "Email morning digest", val: proEmailDigest, set: setProEmailDigest },
-                { label: "Allow live web search", val: webSearchEnabled, set: setWebSearchEnabled },
-              ].map((item) => (
+                { label: "Start On Duty by default", val: wakeDefault, set: setWakeDefault, show: true },
+                { label: "Wake & nudge chime", val: chimeEnabled, set: setChimeEnabled, show: true },
+                { label: "Spoken Desk alerts", val: spokenAlerts, set: setSpokenAlerts, show: !IS_STANDALONE_APP },
+                { label: "Enforce Quiet Hours", val: quietEnabled, set: setQuietEnabled, show: true },
+                { label: "Morning brief nudge", val: proMorning, set: setProMorning, show: true },
+                {
+                  label: IS_STANDALONE_BRIEFCASE ? "Evening Day Wrap" : "After-close Day Wrap",
+                  val: proCloseWrap,
+                  set: setProCloseWrap,
+                  show: true,
+                },
+                { label: "Holding guardrail alerts", val: proHoldings, set: setProHoldings, show: !IS_STANDALONE_BRIEFCASE },
+                { label: "Pre-Buy zone alerts", val: proPrebuy, set: setProPrebuy, show: !IS_STANDALONE_BRIEFCASE },
+                { label: "Live team game alerts", val: proSports, set: setProSports, show: !IS_STANDALONE_APP },
+                { label: "Email morning digest", val: proEmailDigest, set: setProEmailDigest, show: true },
+                { label: "Allow live web search", val: webSearchEnabled, set: setWebSearchEnabled, show: true },
+              ]
+                .filter((item) => item.show)
+                .map((item) => (
                 <label key={item.label} className="inline-flex items-center gap-1.5 text-[11px] text-slate-200 cursor-pointer">
                   <input
                     type="checkbox"
