@@ -74,8 +74,8 @@
 
 ## Quick Start
 
-### 1. Try the Live Browser Demo (Zero Install)
-Open **[https://dkokoska.github.io/alpha-two/](https://dkokoska.github.io/alpha-two/)** — runs entirely in your browser with synthetic data stored in `localStorage`.
+### 1. Try the Live Site & Browser Demo (Zero Install)
+Open **[https://alphasportal.com](https://alphasportal.com)** (interactive demo at `/demo/`) or the GitHub Pages mirror **[https://dkokoska.github.io/alpha-two/](https://dkokoska.github.io/alpha-two/)** — runs entirely in your browser with illustrative synthetic data stored in `localStorage`.
 
 ### 2. Docker (One Command)
 ```bash

@@ -1,7 +1,7 @@
 {
   "name": "alpha-standalone-frontend",
   "private": true,
-  "version": "1.18.1",
+  "version": "1.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite --config vite.alpha.config.ts",
@@ -10,6 +10,7 @@
     "build:alpha": "tsc && vite build --config vite.alpha.config.ts",
     "build:demo": "tsc && vite build --config vite.alpha.demo.config.ts",
     "build:alpha:demo": "tsc && vite build --config vite.alpha.demo.config.ts",
+    "build:site": "node scripts/build-alpha-site.mjs",
     "preview": "vite preview --config vite.alpha.config.ts --outDir dist-alpha"
   },
   "dependencies": {
