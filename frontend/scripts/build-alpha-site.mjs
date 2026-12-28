@@ -388,8 +388,10 @@ const indexHtml = `<!doctype html>
         <div class="foot-row">
           <span>AlphasPortal.com · Open-source Alpha (${appVersion}) · Local-first, MIT-style self-hosted research.</span>
           <div class="foot-links">
-            <a href="https://alphasportal.com">AlphasPortal</a>
+            <a href="https://cogworks.live" target="_blank" rel="noopener noreferrer">CogWorks</a>
+            <a href="https://mollab.org" target="_blank" rel="noopener noreferrer">MolLab</a>
             <a href="https://intelbriefs.com" target="_blank" rel="noopener noreferrer">IntelBriefs</a>
+            <a href="https://alphasportal.com">AlphasPortal</a>
             <a href="https://thedude.page" target="_blank" rel="noopener noreferrer">The Dude Page</a>
             <a href="https://github.com/dkokoska/alpha-two" target="_blank" rel="noopener noreferrer">GitHub</a>
           </div>
