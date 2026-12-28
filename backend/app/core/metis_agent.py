@@ -6,6 +6,7 @@ import contextvars
 from datetime import datetime, timedelta, timezone
 import html as html_lib
 import json
+import os
 import random
 import re
 import sqlite3
@@ -50,6 +51,7 @@ from .llm import (
     reset_active_llm_app,
     set_active_llm_app,
     stream_gemini_text_turn,
+    stream_gemini_tool_turn,
 )
 from .metis_db import (
     add_nudge_if_new,
@@ -63,10 +65,12 @@ from .metis_db import (
     get_desk_timer,
     get_metis_config,
     get_pending_action,
+    has_recent_nudge_matching,
     is_in_quiet_hours,
     list_memories,
     list_nudges,
     list_pending_actions,
+    list_recent_nudges_by_category,
     manage_desk_pad,
     mark_desk_timer_notified,
     mark_nudges_read,
@@ -77,7 +81,13 @@ from .metis_db import (
     upsert_nudge,
 )
 from .metis_gmail import list_gmail_messages, read_gmail_message, send_or_stage_gmail, transmit_gmail_now
-from .metis_telegram import send_telegram_push
+from .metis_telegram import (
+    format_nudge_bundle_for_telegram,
+    format_nudge_for_telegram,
+    select_telegram_nudges,
+    select_telegram_nudges_with_mode,
+    send_telegram_push,
+)
 from .plugins import discover_app_plugins, get_app_plugin
 
 _ACTIVE_SOURCE_CHANNEL: contextvars.ContextVar[str] = contextvars.ContextVar(
@@ -227,6 +237,13 @@ _SCREEN_HASH_MAP: Dict[str, str] = {
     "chef_vault": "#/chef/vault",
     "chef_import": "#/chef/import",
     "chef_agent": "#/chef/agent",
+    "reel": "#/reel/inbox",
+    "reel_inbox": "#/reel/inbox",
+    "reel_watch": "#/reel/watch",
+    "reel_search": "#/reel/search",
+    "reel_library": "#/reel/library",
+    "reel_channels": "#/reel/channels",
+    "reel_agent": "#/reel/agent",
     "dinner": "#/chef/tonight",
     "groceries": "#/chef/groceries",
     "recipes": "#/chef/vault",
@@ -357,11 +374,13 @@ METIS_TOOLS: List[Dict[str, Any]] = [
             "properties": {
                 "category": {
                     "type": "STRING",
-                    "description": "One of: investing_rule, retirement, goal, gaming, preference, contact.",
+                    "description": "One of: investing_rule, retirement, decision, goal, gaming, cooking, project, person, preference, contact, note.",
                 },
                 "title": {"type": "STRING", "description": "Short memorable label (max 120 chars)."},
                 "content": {"type": "STRING", "description": "The full rule, fact, or mentor instruction."},
                 "importance": {"type": "INTEGER", "description": "Priority 1 (low) to 5 (critical). Default 4."},
+                "entity_tags": {"type": "STRING", "description": "Optional comma-separated entity tags (e.g. ticker:pfe,app:chef,game:bellwright)."},
+                "review_at": {"type": "STRING", "description": "Optional YYYY-MM-DD follow-up review date for Decision Journal entries."},
             },
             "required": ["category", "title", "content"],
         },
@@ -382,6 +401,8 @@ METIS_TOOLS: List[Dict[str, Any]] = [
                 "title": {"type": "STRING", "description": "Optional updated title."},
                 "content": {"type": "STRING", "description": "Optional updated instruction/content."},
                 "importance": {"type": "INTEGER", "description": "Optional updated importance (1-5)."},
+                "entity_tags": {"type": "STRING", "description": "Optional comma-separated entity tags."},
+                "review_at": {"type": "STRING", "description": "Optional YYYY-MM-DD Decision Journal review date."},
             },
             "required": ["action"],
         },
@@ -828,6 +849,78 @@ METIS_TOOLS: List[Dict[str, Any]] = [
             "required": ["url"],
         },
     },
+    {
+        "name": "deep_research_web",
+        "description": (
+            "Run a multi-hop cited web research synthesis via Atlas Intel (:8004/v2/research): "
+            "plans multiple search queries, optionally seeds from /llms.txt & sitemaps, reads pages & PDFs, "
+            "runs a gap-check follow-up, and returns a numbered citation brief."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "query": {"type": "STRING", "description": "The research question to investigate."},
+                "depth": {"type": "STRING", "description": "One of: quick (3 src), standard (5+2 src), deep (8+4 src). Default standard."},
+                "domains": {"type": "STRING", "description": "Optional comma-separated target domains to prioritize (enables /llms.txt seeding)."},
+                "focus": {"type": "STRING", "description": "One of: general, news. Default general."},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "discover_website",
+        "description": "Probe a public website or domain for /llms.txt, /llms-full.txt, robots.txt, and sitemap.xml URLs via Atlas Intel (:8004/v1/discover).",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "url": {"type": "STRING", "description": "Public domain or URL (e.g. docs.ollama.com or lightpanda.io)."},
+                "max_urls": {"type": "INTEGER", "description": "Max links to return (default 40)."},
+            },
+            "required": ["url"],
+        },
+    },
+    {
+        "name": "read_rsshub_feed",
+        "description": "Fetch and parse top items from a live RSSHub feed route via Atlas Intel (:8004/v1/feeds/{route}), e.g. 'hackernews/best' or 'bbc/world'.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "feed_path": {"type": "STRING", "description": "RSSHub route path without leading slash (e.g. hackernews/best, bbc/world)."},
+                "limit": {"type": "INTEGER", "description": "Max items to return (default 10)."},
+            },
+            "required": ["feed_path"],
+        },
+    },
+    {
+        "name": "query_atlas_homelab",
+        "description": "Inspect live Atlas homelab & RTX 4090 telemetry (:3000): GPU temps/VRAM/power, suite service health, SQLite backup status, LLM monitor stats, and scraper gateway health.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "section": {"type": "STRING", "description": "One of: overview, gpu, services, backups, monitor, scraper. Default overview."},
+            },
+        },
+    },
+    {
+        "name": "query_cogworks",
+        "description": "Query CogWorks (:8001) learning suite: SRS flashcard summary, due study cards, Codex notes, and DeepDive dossiers.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "section": {"type": "STRING", "description": "One of: overview, srs, due_cards, notes, dossiers. Default overview."},
+            },
+        },
+    },
+    {
+        "name": "query_dude_page",
+        "description": "Query Dude Page (:8002) personal hub: BGG board game collection, gaming list, gear list, news, sports, and feeds (falls back to local JSON if offline).",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "section": {"type": "STRING", "description": "One of: boardgames, gaming, gear, news, sports, feeds. Default boardgames."},
+            },
+        },
+    },
 ]
 
 
@@ -851,16 +944,41 @@ def build_metis_system_instruction(
     active_context: Optional[Dict[str, Any]] = None,
     voice_mode: bool = False,
     reply_style: Optional[str] = None,
+    user_message: str = "",
 ) -> str:
+    from .metis_memory import retrieve_relevant_memories
+
     alpha_unlocked = is_alpha_unlocked_in_context()
-    memories = list_memories(conn, limit=18)
-    if not alpha_unlocked:
-        memories = [m for m in memories if m.get("category") not in ALPHA_LOCKED_MEMORY_CATEGORIES]
-    mem_lines: List[str] = []
-    for m in memories:
-        pin_mark = "*" if m["pinned"] else "-"
-        mem_lines.append(f"  {pin_mark} #{m['id']} [{m['category']}] {m['title']}: {m['content']}")
-    mem_block = "\n".join(mem_lines) if mem_lines else "  (No mentor memories saved yet.)"
+    recall = retrieve_relevant_memories(
+        conn,
+        query_text=user_message,
+        active_context=active_context,
+        alpha_unlocked=alpha_unlocked,
+        pinned_limit=12,
+        dynamic_limit=8,
+        bump_stats=bool(user_message),
+    )
+    pinned_mems = recall["pinned"]
+    recalled_mems = recall["recalled"]
+    due_decisions = recall["due_decisions"]
+
+    def _fmt_mem(m: Dict[str, Any], prefix: str) -> str:
+        tags = f" {{{m['entity_tags']}}}" if m.get("entity_tags") else ""
+        rev = f" [review:{m['review_at']}]" if m.get("review_at") and not m.get("reviewed_at") else ""
+        return f"  {prefix} #{m['id']} [{m['category']}]{tags}{rev} {m['title']}: {m['content']}"
+
+    mem_lines = [_fmt_mem(m, "*") for m in pinned_mems]
+    mem_block = "\n".join(mem_lines) if mem_lines else "  (No pinned mentor memories saved yet.)"
+    recalled_block = (
+        "\n".join(_fmt_mem(m, "~") for m in recalled_mems)
+        if recalled_mems
+        else ""
+    )
+    due_dec_block = (
+        "\n".join(_fmt_mem(d, "!") for d in due_decisions)
+        if due_decisions
+        else ""
+    )
 
     from .metis_db import format_due_label_et as _fmt_due_et, list_tasks as _list_tasks
 
@@ -913,10 +1031,25 @@ def build_metis_system_instruction(
     )
 
     ctx_pairs = ""
+    live_transcript_block = ""
     if isinstance(active_context, dict) and active_context:
-        cleaned = [f"{k}={v}" for k, v in active_context.items() if v is not None and str(v).strip()]
+        cleaned = [
+            f"{k}={v}"
+            for k, v in active_context.items()
+            if k not in ("live_transcript", "live_transcript_source")
+            and v is not None
+            and str(v).strip()
+        ]
         if cleaned:
             ctx_pairs = ", ".join(cleaned)
+        lt = str(active_context.get("live_transcript") or "").strip()
+        if lt:
+            src = str(active_context.get("live_transcript_source") or "Tab Audio").strip()[:100]
+            live_transcript_block = (
+                f"\n[LIVE TAB AUDIO TRANSCRIPT — {src}]:\n"
+                f"{lt[-4000:]}\n"
+                "[/LIVE TAB AUDIO TRANSCRIPT]\n"
+            )
 
     timer_hint = "Idle (25:00)"
     try:
@@ -996,6 +1129,7 @@ def build_metis_system_instruction(
             f"{voice_rules}{style_and_chips_rules}{web_rule}"
             f"\nLIVE CONTEXT: Market Session={tape_hint} | Gmail={gmail_status} | Telegram={tg_status}"
             + (f" | Active UI=({ctx_pairs})" if ctx_pairs else "")
+            + live_transcript_block
         )
 
     if is_briefcase_standalone():
@@ -1010,6 +1144,7 @@ def build_metis_system_instruction(
             f"{voice_rules}{style_and_chips_rules}{web_rule}"
             f"\nLIVE CONTEXT: Gmail={gmail_status} | Telegram={tg_status}"
             + (f" | Active UI=({ctx_pairs})" if ctx_pairs else "")
+            + live_transcript_block
         )
 
     return (
@@ -1029,15 +1164,19 @@ def build_metis_system_instruction(
         f"{web_rule}"
         f"{voice_rules}"
         f"{style_and_chips_rules}\n"
-        f"CURRENT MARKET SESSION: {tape_hint}\n"
         f"CONNECTED COMMS: Gmail={gmail_status} | Telegram={tg_status} | WebSearch={'On' if web_search_enabled else 'Off'}\n"
-        f"DESK TIMER: {timer_hint}\n"
-        f"DESK PAD: {desk_pad_hint}\n"
-        f"ACTIVE UI CONTEXT: {ctx_pairs or 'Credenza Suite'}\n\n"
-        f"LONG-TERM MENTOR MEMORIES:\n{mem_block}\n\n"
+        f"CURRENT MARKET SESSION: {tape_hint}\n"
+        f"LONG-TERM MENTOR MEMORIES (PINNED CORE):\n{mem_block}\n\n"
         f"ACTIVE REMINDERS & TO-DOS ({len(open_tasks)}):\n{task_block}\n\n"
         f"PENDING APPROVALS ({len(pending)}):\n{pending_block}\n\n"
+        # Volatile per-turn state placed last to preserve llama.cpp / Ollama KV prefix caching
+        f"DESK PAD: {desk_pad_hint}\n"
+        f"ACTIVE UI CONTEXT: {ctx_pairs or 'Credenza Suite'}\n"
+        f"DESK TIMER: {timer_hint}\n"
         f"ACTIVE ARCADE GAME: {game_block}\n"
+        + (f"\nRECALLED CONTEXTUAL MEMORIES:\n{recalled_block}\n" if recalled_block else "")
+        + (f"\nDUE DECISION REVIEWS (mention gently if relevant):\n{due_dec_block}\n" if due_dec_block else "")
+        + (f"\n{live_transcript_block}\n" if live_transcript_block else "")
     )
 
 
@@ -1762,6 +1901,8 @@ def execute_metis_tool(
             content=str(args.get("content") or ""),
             importance=int(args.get("importance") or 4),
             pinned=True,
+            entity_tags=args.get("entity_tags"),
+            review_at=args.get("review_at"),
             source="metis",
         )
         mem = res["memory"]
@@ -1787,6 +1928,8 @@ def execute_metis_tool(
             title=args.get("title"),
             content=args.get("content"),
             importance=int(args["importance"]) if args.get("importance") is not None else None,
+            entity_tags=args.get("entity_tags"),
+            review_at=args.get("review_at"),
             source="metis",
         )
         if res["status"] == "deleted":
@@ -3506,6 +3649,47 @@ def execute_metis_tool(
     if fn == "scrape_web_page":
         return _exec_metis_scrape_web_page(conn, args, cards)
 
+    if fn == "deep_research_web":
+        from .metis_suite_tools import exec_deep_research_web
+
+        out, summary = exec_deep_research_web(args)
+        if out.get("sources"):
+            add_action_card(
+                cards,
+                {
+                    "id": f"metis-research-{int(time.time())}",
+                    "title": f"Deep Research: {str(args.get('query') or '')[:60]}",
+                    "subtitle": f"{len(out['sources'])} cited source(s) · {out.get('depth', 'standard')}",
+                    "badge": "Atlas Intel",
+                },
+            )
+        return out, summary
+
+    if fn == "discover_website":
+        from .metis_suite_tools import exec_discover_website
+
+        return exec_discover_website(args)
+
+    if fn == "read_rsshub_feed":
+        from .metis_suite_tools import exec_read_rsshub_feed
+
+        return exec_read_rsshub_feed(args)
+
+    if fn == "query_atlas_homelab":
+        from .metis_suite_tools import exec_query_atlas_homelab
+
+        return exec_query_atlas_homelab(args)
+
+    if fn == "query_cogworks":
+        from .metis_suite_tools import exec_query_cogworks
+
+        return exec_query_cogworks(args)
+
+    if fn == "query_dude_page":
+        from .metis_suite_tools import exec_query_dude_page
+
+        return exec_query_dude_page(args)
+
     raise ValueError(f"Unknown Metis tool '{fn}'.")
 
 
@@ -3931,6 +4115,16 @@ def _collect_holding_guardrails(conn: sqlite3.Connection) -> List[Dict[str, Any]
     return flags
 
 
+_WATCH_FILLER_RE = re.compile(
+    r"\b(morning recap|evening recap|daily recap|weekly recap|daily digest|morning brief|news roundup|weekly roundup)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_watch_filler_title(title: str) -> bool:
+    return bool(_WATCH_FILLER_RE.search(str(title or "")))
+
+
 def compose_executive_briefing(
     conn: sqlite3.Connection,
     *,
@@ -4091,6 +4285,7 @@ def compose_executive_briefing(
     port: Dict[str, Any] = {"total_value": 0.0, "cash": 0.0, "day_pnl": 0.0, "day_pnl_pct": None, "holdings": []}
     holding_flags: List[Dict[str, Any]] = []
     prebuy_zone: List[Dict[str, Any]] = []
+    prebuy_near: List[Dict[str, Any]] = []
     if not is_briefcase_standalone():
         try:
             from ..apps.stocks.portfolio import get_portfolio_summary
@@ -4111,9 +4306,12 @@ def compose_executive_briefing(
 
             with alpha_conn_for(conn) as aconn:
                 pb = get_prebuy_summary(aconn, include_extended=False)
-            prebuy_zone = [it for it in (pb.get("items") or []) if it.get("in_buy_zone")][:4]
+            pb_items = pb.get("items") or []
+            prebuy_zone = [it for it in pb_items if it.get("in_buy_zone")][:4]
+            prebuy_near = [it for it in pb_items if it.get("near_buy_zone") and not it.get("in_buy_zone")][:4]
         except Exception:
             prebuy_zone = []
+            prebuy_near = []
 
     sports_summary: Dict[str, Any] = {"live": [], "recent_or_upcoming": []}
     if not is_alpha_standalone() and not is_briefcase_standalone():
@@ -4165,40 +4363,58 @@ def compose_executive_briefing(
     parts: List[str] = []
     if btype == "day_wrap":
         title = f"Day Wrap · Portfolio ${day_pnl:+,.0f}{day_pct_txt}"
-        parts.append(
-            f"Portfolio closed at ${float(port.get('total_value') or 0):,.0f} "
-            f"(Day ${day_pnl:+,.0f}{day_pct_txt}, Cash ${float(port.get('cash') or 0):,.0f})."
-        )
-        mover_bits = []
+        mkt_lines = [
+            f"- Close: **${float(port.get('total_value') or 0):,.0f}** (Day **${day_pnl:+,.0f}{day_pct_txt}**, Cash ${float(port.get('cash') or 0):,.0f})"
+        ]
         if winners_txt:
-            mover_bits.append(f"Leaders: {winners_txt}")
+            mkt_lines.append(f"- Leaders: {winners_txt}")
         if laggards_txt:
-            mover_bits.append(f"Laggards: {laggards_txt}")
-        if mover_bits:
-            parts.append(" · ".join(mover_bits) + ".")
-        parts.append(f"Tape: {regime} (Futures {fut_txt}){t_clause}.")
+            mkt_lines.append(f"- Laggards: {laggards_txt}")
+        mkt_lines.append(f"- Tape: {regime} (Futures {fut_txt}){t_clause}")
+        parts.append("**Portfolio & Tape**\n" + "\n".join(mkt_lines))
     else:
         title = f"Morning Brief · {regime}" + (f" · 2-5D {int(t_score):+d}" if t_score is not None else "")
-        parts.append(f"Tape: {regime} (Futures {fut_txt}){t_clause}.")
-        parts.append(
-            f"Portfolio: ${float(port.get('total_value') or 0):,.0f} "
-            f"(Cash ${float(port.get('cash') or 0):,.0f}, {len(holdings)} holdings)."
-        )
+        mkt_lines = [
+            f"- Tape: **{regime}** (Futures {fut_txt}){t_clause}",
+            f"- Portfolio: **${float(port.get('total_value') or 0):,.0f}** (Cash ${float(port.get('cash') or 0):,.0f}, {len(holdings)} holdings)",
+        ]
+        parts.append("**Tape & Portfolio**\n" + "\n".join(mkt_lines))
 
     if holding_flags:
-        parts.append("Holding Alerts: " + "; ".join(f["title"] for f in holding_flags[:3]) + ".")
+        parts.append("**Holding Alerts**\n" + "\n".join(f"- {f['title']}" for f in holding_flags[:3]))
 
-    opp_bits: List[str] = []
+    if btype == "day_wrap" and not is_briefcase_standalone():
+        try:
+            vid_nudges = list_recent_nudges_by_category(conn, "holding_video", hours=14, limit=3, now_utc=now_utc)
+            if vid_nudges:
+                v_lines = []
+                for vn in vid_nudges[:2]:
+                    v_head = str(vn.get("body") or "").split(":")[0].strip()[:90]
+                    v_lines.append(f"- {vn.get('title')}" + (f" ({v_head})" if v_head else ""))
+                parts.append("**Video Highlights**\n" + "\n".join(v_lines))
+        except Exception:
+            pass
+
+    opp_lines: List[str] = []
     if prebuy_zone:
-        opp_bits.append("Pre-Buy in zone: " + ", ".join(str(x["symbol"]) for x in prebuy_zone))
+        z_txt = ", ".join(
+            f"{x['symbol']} (${float(x.get('price') or 0):.2f} vs ${float(x.get('target_entry') or 0):.2f})"
+            for x in prebuy_zone
+        )
+        opp_lines.append(f"- In buy zone: {z_txt}")
+    if prebuy_near:
+        n_txt = ", ".join(
+            f"{x['symbol']} (+{float(x.get('pct_to_entry') or 0):.1f}%)"
+            for x in prebuy_near[:3]
+        )
+        opp_lines.append(f"- Near entry: {n_txt}")
     if stabilized_bargains:
-        opp_bits.append("Stabilized bargains: " + ", ".join(f"{b['symbol']} ({b['bargain_score']})" for b in stabilized_bargains))
-    if opp_bits:
-        parts.append(" | ".join(opp_bits) + ".")
-
-    sp_bits = sports_summary["live"] + sports_summary["recent_or_upcoming"]
-    if sp_bits:
-        parts.append("My Teams: " + "; ".join(sp_bits[:3]) + ".")
+        opp_lines.append(
+            "- Stabilized bargains: "
+            + ", ".join(f"{b['symbol']} ({b['bargain_score']})" for b in stabilized_bargains)
+        )
+    if opp_lines:
+        parts.append("**Pre-Buy & Watchlist**\n" + "\n".join(opp_lines))
 
     if not is_alpha_standalone():
         try:
@@ -4218,7 +4434,7 @@ def compose_executive_briefing(
                 if cached_arts
                 else []
             )
-            lead_geo: Optional[str] = None
+            geo_lines: List[str] = []
             if cached_arts:
                 tmap = get_theater_map(conn)
                 regional_set = set(get_regional_theater_ids(conn))
@@ -4233,26 +4449,55 @@ def compose_executive_briefing(
                     if cached_ext is not None:
                         cc = build_theater_crosscheck(conn, tid, s, tmap.get(tid, {}), cached_ext)
                         score = max(score, int(cc.get("calibrated_score") or 0))
-                    if score >= 60 and score > top_score:
+                    if score >= 50 and score > top_score:
                         top_score = score
                         top_th = f"{s['name']} ({score}/100)"
                 if top_th:
-                    lead_geo = top_th
-            geo_bits = []
-            if lead_geo:
-                geo_bits.append(lead_geo)
+                    geo_lines.append(f"- Top theater: **{top_th}**")
             if watch_matches:
-                geo_bits.append(f"{len(watch_matches)} Watch Alert{'s' if len(watch_matches) != 1 else ''}")
-            if geo_bits:
-                parts.append("Briefcase: " + " · ".join(geo_bits) + ".")
+                sev_rank = {"critical": 3, "high": 2, "medium": 1, "low": 0}
+                clean_hits = [
+                    m for m in watch_matches
+                    if not _is_watch_filler_title(str(m.get("title") or ""))
+                ]
+                ranked_hits = sorted(
+                    clean_hits or watch_matches,
+                    key=lambda m: sev_rank.get(str(m.get("severity") or "").lower(), 0),
+                    reverse=True,
+                )
+                seen_rules = set()
+                for m in ranked_hits:
+                    rid = str(m.get("rule_id") or m.get("keyword") or "")
+                    if rid in seen_rules:
+                        continue
+                    seen_rules.add(rid)
+                    pub = str(m.get("publisher") or "OSINT").strip()
+                    ht = str(m.get("title") or "").strip()[:110]
+                    kw = str(m.get("keyword") or "Watch").strip()
+                    geo_lines.append(f"- {kw}: {ht} _{pub}_")
+                    if len(seen_rules) >= 2:
+                        break
+            if geo_lines:
+                parts.append("**Briefcase Watch**\n" + "\n".join(geo_lines))
+        except Exception:
+            pass
+
+    sp_bits = sports_summary["live"] + sports_summary["recent_or_upcoming"]
+    if sp_bits:
+        parts.append("**My Teams**\n" + "\n".join(f"- {s}" for s in sp_bits[:3]))
+
+    if btype == "morning" and _eastern_now(now_utc).weekday() == 6 and not is_alpha_standalone() and not is_briefcase_standalone():
+        try:
+            chef_nudges = list_recent_nudges_by_category(conn, "chef_prep", hours=18, limit=1, now_utc=now_utc)
+            if chef_nudges:
+                parts.append(f"**Sunday Menu**\n- {chef_nudges[0]['body'][:180]}")
         except Exception:
             pass
 
     if unread_emails:
         parts.append(
-            f"Unread Gmail ({len(unread_emails)}): "
-            + "; ".join(str(m.get("subject") or "") for m in unread_emails[:2])
-            + "."
+            f"**Unread Gmail ({len(unread_emails)})**\n"
+            + "\n".join(f"- {str(m.get('subject') or '')[:90]}" for m in unread_emails[:2])
         )
 
     task_rollup: Dict[str, Any] = {
@@ -4268,17 +4513,17 @@ def compose_executive_briefing(
     }
     try:
         task_rollup = get_task_rollup_summary(conn, now_utc=now_utc)
-        task_bits: List[str] = []
+        task_lines: List[str] = []
         if task_rollup["overdue_count"]:
             names = ", ".join(str(x["title"]) for x in task_rollup["overdue_items"][:2])
-            task_bits.append(f"{task_rollup['overdue_count']} overdue ({names})")
+            task_lines.append(f"- {task_rollup['overdue_count']} overdue ({names})")
         if task_rollup["due_today_count"]:
             names = ", ".join(str(x["title"]) for x in task_rollup["due_today_items"][:2])
-            task_bits.append(f"{task_rollup['due_today_count']} due today ({names})")
+            task_lines.append(f"- {task_rollup['due_today_count']} due today ({names})")
         if task_rollup["todo_count"]:
-            task_bits.append(f"{task_rollup['todo_count']} open to-do{'s' if task_rollup['todo_count'] != 1 else ''}")
-        if task_bits:
-            parts.append("Reminders: " + "; ".join(task_bits) + ".")
+            task_lines.append(f"- {task_rollup['todo_count']} open to-do{'s' if task_rollup['todo_count'] != 1 else ''}")
+        if task_lines:
+            parts.append("**Tasks & Reminders**\n" + "\n".join(task_lines))
     except Exception:
         pass
 
@@ -4302,12 +4547,45 @@ def compose_executive_briefing(
         except Exception:
             on_this_day_count = 0
         if on_this_day_count > 0:
-            parts.append(f"Memory Lane: {on_this_day_count} photo(s) from On This Day in Darkroom.")
+            parts.append(f"**Memory Lane**\n- {on_this_day_count} photo(s) from On This Day in Darkroom")
+
+    # Cross-suite homelab & learning signals + due Decision Journal reviews
+    cross_suite: Dict[str, Any] = {}
+    if not is_alpha_standalone() and not is_briefcase_standalone():
+        try:
+            from .metis_suite_tools import collect_cross_suite_brief_signals
+
+            cross_suite = collect_cross_suite_brief_signals()
+            cs_bits: List[str] = []
+            if cross_suite.get("gpu_temp_c") is not None:
+                cs_bits.append(f"4090 {cross_suite['gpu_temp_c']}°C")
+            offline = cross_suite.get("offline_services") or []
+            if offline:
+                cs_bits.append(f"{len(offline)} offline ({', '.join(offline[:2])})")
+            elif cross_suite.get("online_count"):
+                cs_bits.append(f"{cross_suite['online_count']} services online")
+            if cross_suite.get("cogworks_due_cards"):
+                cs_bits.append(f"{cross_suite['cogworks_due_cards']} CogWorks cards due")
+            if cs_bits:
+                parts.append("**Suite**\n- " + " · ".join(cs_bits))
+        except Exception:
+            pass
+
+    due_decisions: List[Dict[str, Any]] = []
+    try:
+        from .metis_db import list_due_decision_memories
+
+        due_decisions = list_due_decision_memories(conn, limit=3)
+        if due_decisions:
+            names = ", ".join(str(d["title"]) for d in due_decisions[:2])
+            parts.append(f"**Decision Check-In ({len(due_decisions)} due)**\n- {names}")
+    except Exception:
+        pass
 
     return {
         "brief_type": btype,
         "title": title[:160],
-        "body": " ".join(parts)[:1000],
+        "body": "\n\n".join(parts)[:2400],
         "market_tape": tape,
         "tactical_2_5d": tactical,
         "portfolio": {
@@ -4329,6 +4607,8 @@ def compose_executive_briefing(
         "sports": sports_summary,
         "unread_emails": [{"subject": m.get("subject"), "from": m.get("from")} for m in unread_emails],
         "tasks": task_rollup,
+        "cross_suite": cross_suite,
+        "due_decisions": due_decisions,
     }
 
 
@@ -4459,6 +4739,11 @@ _PARALLEL_SAFE_METIS_TOOLS = {
     "check_gmail_inbox",
     "sidequest_gaming_copilot",
     "search_web",
+    "discover_website",
+    "read_rsshub_feed",
+    "query_atlas_homelab",
+    "query_cogworks",
+    "query_dude_page",
 }
 
 _DIRECT_STREAM_TOOLS_AFTER_STEP = {
@@ -4478,6 +4763,12 @@ _METIS_TOOL_STATUS_LABELS: Dict[str, str] = {
     "recall_mentor_memories": "Recalling memories...",
     "navigate_credenza_ui": "Updating UI screen...",
     "control_desk_timer": "Updating desk timer...",
+    "deep_research_web": "Running deep web research...",
+    "discover_website": "Inspecting llms.txt & sitemap...",
+    "read_rsshub_feed": "Reading RSSHub feed...",
+    "query_atlas_homelab": "Checking Atlas & 4090...",
+    "query_cogworks": "Checking CogWorks...",
+    "query_dude_page": "Checking Dude Page...",
     "manage_desk_pad": "Updating Desk Pad...",
     "query_alpha_and_endgame": "Checking Alpha & Endgame...",
     "socratic_stress_test": "Stress-testing decision...",
@@ -4690,6 +4981,35 @@ def select_metis_tools(
         )
     ):
         selected.add("scrape_web_page")
+
+    if web_search_enabled and any(
+        k in low for k in ("deep research", "research ", "investigate ", "multi-hop", "deep dive into")
+    ):
+        selected.add("deep_research_web")
+
+    if web_search_enabled and any(k in low for k in ("llms.txt", "sitemap", "discover site", "map site")):
+        selected.add("discover_website")
+
+    if any(k in low for k in ("rss", "rsshub", "hackernews", "hacker news", "feed ")):
+        selected.add("read_rsshub_feed")
+
+    if any(
+        k in low
+        for k in ("4090", "gpu", "vram", "atlas", "backup", "homelab", "scraper", "lightpanda", "service health", "temps", "temperature")
+    ):
+        selected.add("query_atlas_homelab")
+
+    if any(
+        k in low
+        for k in ("cogworks", "flashcard", "srs", "due card", "study", "codex", "dossier", "quiz me")
+    ):
+        selected.add("query_cogworks")
+
+    if any(
+        k in low
+        for k in ("dude page", "board game", "boardgame", "bgg", "gear list", "gaming list")
+    ):
+        selected.add("query_dude_page")
 
     if has_screen_image and not selected:
         selected.update(
@@ -5106,6 +5426,7 @@ def _prepare_metis_turn(
         active_context=ctx_clean,
         voice_mode=False,
         reply_style=reply_style,
+        user_message=clean_msg,
     )
 
     contents: List[Dict[str, Any]] = []
@@ -5618,26 +5939,50 @@ def run_metis_turn_stream(
                 },
             }
             t_llm0 = time.perf_counter()
+            step_filter = _RepliesStreamFilter()
+            streamed_step_deltas = False
+            turn: Optional[Dict[str, Any]] = None
             with _metis_turn_context(channel, prefer_cache, alpha_unlocked):
-                turn = call_gemini_tool_turn(
-                    api_key,
-                    contents=contents,
-                    function_declarations=active_tools,
-                    system_instruction=sys_inst,
-                    temperature=0.3,
-                    timeout=65,
-                    thinking_level=tool_thinking,
+                tool_iter = iter(
+                    stream_gemini_tool_turn(
+                        api_key,
+                        contents=contents,
+                        function_declarations=active_tools,
+                        system_instruction=sys_inst,
+                        temperature=0.3,
+                        timeout=65,
+                        thinking_level=tool_thinking,
+                    )
                 )
+            while True:
+                with _metis_turn_context(channel, prefer_cache, alpha_unlocked):
+                    tev = next(tool_iter, None)
+                if tev is None:
+                    break
+                if tev.get("type") == "delta" and tev.get("text"):
+                    safe_chunk = step_filter.feed(str(tev["text"]))
+                    if safe_chunk:
+                        streamed_step_deltas = True
+                        yield {"event": "delta", "data": {"text": safe_chunk}}
+                elif tev.get("type") == "turn":
+                    turn = tev
             llm_ms += (time.perf_counter() - t_llm0) * 1000.0
             llm_calls += 1
+            if turn is None:
+                turn = {"content": {"role": "model", "parts": []}, "function_calls": [], "text": "", "model": ""}
             if turn.get("model"):
                 used_model = str(turn["model"])
             fcalls = turn["function_calls"]
             if not fcalls:
+                tail_chunk = step_filter.flush()
+                if tail_chunk:
+                    streamed_step_deltas = True
+                    yield {"event": "delta", "data": {"text": tail_chunk}}
                 final_text = turn["text"] or "Done."
-                clean_streamed, _ = parse_quick_replies(final_text)
-                if clean_streamed:
-                    yield {"event": "delta", "data": {"text": clean_streamed}}
+                if not streamed_step_deltas:
+                    clean_streamed, _ = parse_quick_replies(final_text)
+                    if clean_streamed:
+                        yield {"event": "delta", "data": {"text": clean_streamed}}
                 break
 
             yield {
@@ -5854,6 +6199,7 @@ def _try_fast_path_slash_command(
         "swap",
         "timer",
         "pad",
+        "nooner",
         "go",
         "help",
     }
@@ -5973,6 +6319,48 @@ def _try_fast_path_slash_command(
                 tool_steps.append({"tool": "manage_tasks", "status": "ok", "summary": f"Completed task #{completed['id']}", "duration_ms": 0.0})
                 reply_text = f"Marked **#{completed['id']}** done: \"{completed['title']}\"."
                 quick_replies = ["/tasks", "What are my Top 3 tasks?", "/todo "]
+
+    elif cmd_name == "nooner":
+        from .metis_nooner import deliver_nooner_voice_to_telegram, generate_nooner_edition
+
+        sub = arg_str.lower().strip()
+        force_regen = sub in ("refresh", "rebuild", "recreate", "new", "force")
+        send_tg = sub in ("telegram", "send")
+        synth_audio = (os.environ.get("CREDENZA_TESTING") != "1") or force_regen or channel == "telegram"
+        try:
+            edition = generate_nooner_edition(
+                conn,
+                force=force_regen,
+                deliver_telegram=send_tg,
+                synthesize_audio=synth_audio,
+            )
+            if channel == "telegram" and force_regen and edition.get("has_ogg"):
+                deliver_nooner_voice_to_telegram(conn, edition, silent=True)
+            add_action_card(
+                cards,
+                {
+                    "id": f"nooner-{edition.get('edition_date', '')}",
+                    "title": str(edition.get("title") or "The Nooner"),
+                    "subtitle": str(edition.get("headline") or ""),
+                    "badge": "NOONER",
+                    "action_hash": "#/companion",
+                },
+            )
+            tool_steps.append(
+                {
+                    "tool": "the_nooner",
+                    "status": "ok",
+                    "summary": f"{'Regenerated' if force_regen else 'Recalled'} {edition.get('edition_date')}",
+                    "duration_ms": 0.0,
+                }
+            )
+            reply_text = str(edition.get("summary_md") or edition.get("headline") or "The Nooner is ready.")
+            if send_tg:
+                reply_text += "\n\n*(Sent to Telegram.)*"
+            quick_replies = ["/nooner play", "/nooner refresh", "/nooner telegram"]
+        except Exception as exc:
+            reply_text = f"Could not load The Nooner: {exc}"
+            quick_replies = ["/nooner refresh", "/help"]
 
     elif cmd_name in ("check", "playbook", "strikes", "swap"):
         if not is_alpha_unlocked_in_context():
@@ -6333,6 +6721,7 @@ def _try_fast_path_slash_command(
             "- `/swap <BUY> [from <SELL>] [$amt]` — what-if swap simulation & deep-link\n"
             "- `/timer 25m [label]` | `pause` | `resume` | `reset`\n"
             "- `/pad <note>` — append to Desk Scratchpad\n"
+            "- `/nooner [play|refresh|telegram]` — recall, play, regenerate, or send today's Nooner broadcast\n"
             "- `/go <screen>` — jump to `portfolio`, `target lock`, `antechamber`, `briefcase`, `chef`, `chronicle`, `companion`"
         )
         quick_replies = ["/tasks", "/playbook", "/strikes", "/timer 25m Focus"]
@@ -6583,8 +6972,28 @@ def run_metis_proactive_pulse(
     except Exception:
         pass
 
-    morning_hour = int(cfg.get("morning_brief_hour", 8))
-    close_hour = int(cfg.get("close_wrap_hour", 16))
+    # Check due Decision Journal entries
+    try:
+        from .metis_db import list_due_decision_memories
+
+        for dec in list_due_decision_memories(conn, limit=5):
+            dedup_dec = f"decision_review:{dec['id']}:{dec.get('review_at') or today_et}"
+            n_dec = add_nudge_if_new(
+                conn,
+                dedup_key=dedup_dec,
+                category="decision_review",
+                severity="info",
+                title=f"Decision Check-In: {dec['title']}",
+                body=f"Scheduled for {dec.get('review_at')}. {dec['content'][:300]}",
+                action_hash="#/companion",
+            )
+            if n_dec:
+                created_nudges.append(n_dec)
+    except Exception:
+        pass
+
+    morning_hour = int(cfg.get("morning_brief_hour", 9))
+    close_hour = int(cfg.get("close_wrap_hour", 17))
     req_btype = str(brief_type or "").strip().lower() if brief_type else ""
 
     # 1a. ET Morning Briefing (scheduled at morning_brief_hour ET, or on demand)
@@ -6623,8 +7032,126 @@ def run_metis_proactive_pulse(
         except Exception:
             pass
 
-    # 1b. Weekday After-Close Day Wrap (fires after close_wrap_hour:10 ET, or on demand)
-    past_close_time = (et_now.hour > close_hour) or (et_now.hour == close_hour and et_now.minute >= 10)
+    # 1b-nooner. Daily 12:00 PM ET Broadcast ("The Nooner", 7 days/week)
+    nooner_hour = int(cfg.get("nooner_hour", 12))
+    run_nooner = (force_brief and req_btype == "nooner") or (
+        not force_brief
+        and cfg.get("proactive_nooner", True)
+        and not quiet
+        and et_now.hour >= nooner_hour
+    )
+    if run_nooner:
+        dedup_n = f"nooner:{today_et}:{int(time.time())}" if force_brief else f"nooner:{today_et}"
+        try:
+            from .metis_nooner import (
+                deliver_nooner_voice_to_telegram,
+                generate_nooner_edition,
+                get_nooner_edition,
+            )
+
+            already_today = get_nooner_edition(conn, today_et)
+            if force_brief or not already_today:
+                synth_audio = force_brief or (os.environ.get("CREDENZA_TESTING") != "1")
+                edition = generate_nooner_edition(
+                    conn,
+                    force=force_brief,
+                    deliver_telegram=False,
+                    synthesize_audio=synth_audio,
+                    now_utc=now_eff,
+                )
+                if edition and edition.get("title"):
+                    nudge_n = add_nudge_if_new(
+                        conn,
+                        dedup_key=dedup_n,
+                        category="nooner",
+                        severity="info",
+                        title=f"The Nooner is Ready · {edition['title']}",
+                        body=str(edition.get("summary_md") or edition.get("headline") or "Your midday audio & slide broadcast is ready."),
+                        action_hash="#/companion",
+                    )
+                    if nudge_n:
+                        created_nudges.append(nudge_n)
+                        if (
+                            cfg.get("telegram_enabled")
+                            and cfg.get("nooner_telegram_voice", True)
+                            and edition.get("has_ogg")
+                        ):
+                            deliver_nooner_voice_to_telegram(conn, edition, silent=True)
+        except Exception:
+            pass
+
+    # 1b-shows. Wave B Broadcast Shows (The Nightcap, Saturday Collector's Spin, Sunday Roundtable)
+    if not force_brief and not quiet:
+        nightcap_hour = int(cfg.get("nightcap_hour", 21))
+        past_nightcap = (et_now.hour == nightcap_hour and et_now.minute >= 30) or (et_now.hour > nightcap_hour)
+        if cfg.get("proactive_nightcap", True) and past_nightcap:
+            try:
+                from .metis_shows import generate_show_edition, get_show_edition
+
+                if not get_show_edition(conn, "nightcap", today_et):
+                    synth_audio = os.environ.get("CREDENZA_TESTING") != "1"
+                    ed = generate_show_edition(
+                        conn,
+                        "nightcap",
+                        force=False,
+                        synthesize_audio=synth_audio,
+                        deliver_telegram=False,
+                        now_utc=now_eff,
+                    )
+                    if ed and ed.get("title"):
+                        nudge_nc = add_nudge_if_new(
+                            conn,
+                            dedup_key=f"show_nightcap:{today_et}",
+                            category="show_nightcap",
+                            severity="info",
+                            title=f"The Nightcap is Ready · {ed['title']}",
+                            body=str(ed.get("headline") or "Calm fireside day recap & Stoic closer."),
+                            action_hash="#/metis?tab=nooner&show=nightcap",
+                        )
+                        if nudge_nc:
+                            created_nudges.append(nudge_nc)
+            except Exception:
+                pass
+
+        if cfg.get("proactive_weekend_shows", True):
+            wk_show = None
+            if et_now.weekday() == 5 and et_now.hour >= 10:
+                wk_show = ("collector", "Weekend Collector's Spin")
+            elif et_now.weekday() == 6 and et_now.hour >= 11:
+                wk_show = ("roundtable", "Sunday Roundtable")
+            if wk_show:
+                wk_id, wk_label = wk_show
+                try:
+                    from .metis_shows import generate_show_edition, get_show_edition
+
+                    if not get_show_edition(conn, wk_id, today_et):
+                        synth_audio = os.environ.get("CREDENZA_TESTING") != "1"
+                        ed = generate_show_edition(
+                            conn,
+                            wk_id,
+                            force=False,
+                            synthesize_audio=synth_audio,
+                            deliver_telegram=False,
+                            now_utc=now_eff,
+                        )
+                        if ed and ed.get("title"):
+                            nudge_wk = add_nudge_if_new(
+                                conn,
+                                dedup_key=f"show_{wk_id}:{today_et}",
+                                category=f"show_{wk_id}",
+                                severity="info",
+                                title=f"{wk_label} is Ready · {ed['title']}",
+                                body=str(ed.get("headline") or "Your weekend broadcast is ready."),
+                                action_hash=f"#/metis?tab=nooner&show={wk_id}",
+                            )
+                            if nudge_wk:
+                                created_nudges.append(nudge_wk)
+                except Exception:
+                    pass
+
+    # 1b. Weekday After-Close Day Wrap (fires at close_wrap_hour ET; 16 waits until 16:10)
+    close_min_gate = 10 if close_hour == 16 else 0
+    past_close_time = (et_now.hour > close_hour) or (et_now.hour == close_hour and et_now.minute >= close_min_gate)
     run_day_wrap = (force_brief and req_btype in ("day_wrap", "close", "eod")) or (
         not force_brief
         and cfg.get("proactive_close_wrap", True)
@@ -6669,8 +7196,8 @@ def run_metis_proactive_pulse(
         except Exception:
             pass
 
-    # 2. Pre-Buy Zone Nudges
-    if not is_briefcase_standalone() and cfg.get("proactive_prebuy_alerts", True) and not (force_brief and req_btype):
+    # 2. Pre-Buy Zone Nudges (quiet-hours gated + 72h per-ticker cooldown)
+    if not is_briefcase_standalone() and cfg.get("proactive_prebuy_alerts", True) and not quiet and not (force_brief and req_btype):
         try:
             from ..apps.stocks.prebuy import get_prebuy_summary
 
@@ -6681,6 +7208,8 @@ def run_metis_proactive_pulse(
             in_zone = [it for it in (pb.get("items") or []) if it.get("in_buy_zone")]
             for it in in_zone[:5]:
                 sym = str(it["symbol"]).upper()
+                if has_recent_nudge_matching(conn, f"prebuy:{sym}:%", hours=72, now_utc=now_eff):
+                    continue
                 pt_sum = str(it.get("model_pt_summary") or "").strip()
                 pt_suffix = f" {pt_sum}." if pt_sum else ""
                 nudge = add_nudge_if_new(
@@ -6700,6 +7229,8 @@ def run_metis_proactive_pulse(
             ]
             for it in near_zone[:5]:
                 sym = str(it["symbol"]).upper()
+                if has_recent_nudge_matching(conn, f"prebuy_near:{sym}:%", hours=72, now_utc=now_eff):
+                    continue
                 gap_v = float(it.get("pct_to_entry") or 0.0)
                 pt_sum = str(it.get("model_pt_summary") or "").strip()
                 pt_suffix = f" {pt_sum}." if pt_sum else ""
@@ -6850,8 +7381,10 @@ def run_metis_proactive_pulse(
         except Exception:
             pass
 
-    # 5. Briefcase Geopolitical Watch & Confirmed Escalation Nudges (cached snapshots only)
-    if not is_alpha_standalone() and not (force_brief and req_btype) and not quiet:
+    # 5. Briefcase Geopolitical Watch, Confirmed Escalation, Odds Shock & Convergence Nudges
+    flash_mode = str(cfg.get("quiet_hours_flash_mode") or "silent").strip().lower()
+    allow_sitroom_flash = (not quiet) or (flash_mode != "block")
+    if not is_alpha_standalone() and not (force_brief and req_btype) and allow_sitroom_flash:
         try:
             from ..apps.sitroom.crosscheck import (
                 build_theater_crosscheck,
@@ -6865,23 +7398,27 @@ def run_metis_proactive_pulse(
             cached_arts = load_cached_rss_articles(conn)
             if cached_arts:
                 watch_hits = list((evaluate_watch_alerts(conn, cached_arts) or {}).get("matches") or [])
-                high_hits = [
+                crit_hits = [
                     m for m in watch_hits
-                    if str(m.get("severity") or "").lower() in ("critical", "high")
+                    if str(m.get("severity") or "").lower() == "critical"
+                    and not _is_watch_filler_title(str(m.get("title") or ""))
                 ]
-                top_hit = high_hits[0] if high_hits else (watch_hits[0] if watch_hits else None)
-                if top_hit:
+                for top_hit in crit_hits:
+                    rule_id = top_hit["rule_id"]
+                    if has_recent_nudge_matching(conn, f"sitroom_watch:%:{rule_id}:%", hours=12, now_utc=now_eff):
+                        continue
                     nudge = add_nudge_if_new(
                         conn,
-                        dedup_key=f"sitroom_watch:{today_et}:{top_hit['rule_id']}:{top_hit['article_id']}",
+                        dedup_key=f"sitroom_watch:{today_et}:{rule_id}:{top_hit['article_id']}",
                         category="sitroom_watch",
-                        severity="high" if str(top_hit.get("severity") or "").lower() in ("critical", "high") else "normal",
-                        title=f"Briefcase Watch \"{top_hit['keyword']}\": {str(top_hit.get('severity') or 'high').title()}",
+                        severity="high",
+                        title=f"Briefcase Watch \"{top_hit['keyword']}\": Critical",
                         body=f"{top_hit.get('publisher', 'OSINT')} — {top_hit.get('title', '')}",
                         action_hash="#/sitroom/news",
                     )
                     if nudge:
                         created_nudges.append(nudge)
+                    break
 
                 cached_ext = load_cached_crosscheck_bundle(conn)
                 if cached_ext is not None:
@@ -6905,41 +7442,88 @@ def run_metis_proactive_pulse(
                             if nudge:
                                 created_nudges.append(nudge)
                             break
+
+            # 5b. Rapid Polymarket / Kalshi Geopolitical Odds-Shock Alerts
+            try:
+                from ..apps.sitroom.polymarket import detect_rapid_odds_shocks
+
+                shocks = detect_rapid_odds_shocks(
+                    conn,
+                    min_delta_pts=10.0,
+                    min_volume_24h=10000.0,
+                    window_minutes=60,
+                    now_utc=now_eff,
+                )
+                for shock in shocks[:2]:
+                    mid = str(shock.get("market_id") or "")
+                    if not mid or has_recent_nudge_matching(conn, f"sitroom_odds:{mid}:%", hours=6, now_utc=now_eff):
+                        continue
+                    th = str(shock.get("theater") or "global")
+                    elapsed = shock.get("elapsed_min")
+                    win_lbl = f"in {elapsed}m" if elapsed else "24h move"
+                    vol_k = round(float(shock.get("volume_24h") or 0.0) / 1000.0)
+                    action = (
+                        f"#/sitroom/theaters?theater={th}"
+                        if th != "global"
+                        else "#/sitroom/desk?tab=threats"
+                    )
+                    nudge = add_nudge_if_new(
+                        conn,
+                        dedup_key=f"sitroom_odds:{mid}:{today_et}:{et_now.hour // 6}",
+                        category="sitroom_odds_shock",
+                        severity="high",
+                        title=f"Odds Shock ({shock['delta_pts']:+.0f} pts): {shock['title'][:72]}",
+                        body=(
+                            f"{shock['source']}: {shock['prev_prob']:.0f}% → {shock['yes_prob']:.0f}% "
+                            f"({win_lbl}, ~${vol_k}K 24h vol)."
+                        ),
+                        action_hash=action,
+                    )
+                    if nudge:
+                        created_nudges.append(nudge)
+            except Exception:
+                pass
+
+            # 5c. Cross-Stream Convergence Escalation Alerts (HIGH / CRITICAL)
+            try:
+                from ..apps.sitroom.convergence import compute_convergence_alerts
+
+                conv = compute_convergence_alerts(conn, "global", update_baselines=False)
+                for alert in conv.get("alerts") or []:
+                    if str(alert.get("level") or "").upper() not in ("HIGH", "CRITICAL"):
+                        continue
+                    tid = str(alert.get("theater") or "")
+                    if not tid or has_recent_nudge_matching(conn, f"sitroom_conv:{tid}:%", hours=6, now_utc=now_eff):
+                        continue
+                    sig_details = ", ".join(
+                        f"{s['label']} {s['detail']}"
+                        for s in (alert.get("signals") or [])[:4]
+                    )
+                    nudge = add_nudge_if_new(
+                        conn,
+                        dedup_key=f"sitroom_conv:{tid}:{today_et}:{et_now.hour // 6}",
+                        category="sitroom_convergence",
+                        severity="high",
+                        title=f"Convergence ({alert['level']}): {alert['theater_name']}",
+                        body=sig_details or str(alert.get("headline") or ""),
+                        action_hash=f"#/sitroom/map?theater={tid}",
+                    )
+                    if nudge:
+                        created_nudges.append(nudge)
+            except Exception:
+                pass
         except Exception:
             pass
 
     if created_nudges and cfg.get("telegram_enabled"):
-        tg_filter = str(cfg.get("telegram_nudge_filter") or "all").strip().lower()
-        if tg_filter == "off":
-            tg_nudges: List[Dict[str, Any]] = []
-        elif tg_filter == "high_and_briefs":
-            tg_nudges = [
-                n for n in created_nudges
-                if n.get("severity") == "high" or n.get("category") in {"morning_brief", "day_wrap", "timer", "holding_guard"}
-            ]
-        else:
-            tg_nudges = list(created_nudges)
-
-        if len(tg_nudges) == 1:
-            n = tg_nudges[0]
+        tg_nudges, tg_silent = select_telegram_nudges_with_mode(created_nudges, cfg, quiet=quiet)
+        if tg_nudges:
             try:
-                send_telegram_push(
-                    conn,
-                    f"[{n['category']}] {n['title']}\n{n['body']}",
-                    silent=quiet,
-                )
-            except Exception:
-                pass
-        elif len(tg_nudges) >= 2:
-            bundle_lines = [f"⚡ Metis Pulse ({len(tg_nudges)} updates)", ""]
-            for idx, n in enumerate(tg_nudges, 1):
-                bundle_lines.append(f"{idx}. [{n['category']}] {n['title']}\n{n['body']}")
-            try:
-                send_telegram_push(
-                    conn,
-                    "\n".join(bundle_lines),
-                    silent=quiet,
-                )
+                if len(tg_nudges) == 1:
+                    tg_body = format_nudge_for_telegram(tg_nudges[0])
+                else:
+                    tg_body = format_nudge_bundle_for_telegram(tg_nudges, header="⚡ Metis Pulse")
+                send_telegram_push(conn, tg_body, silent=tg_silent)
             except Exception:
                 pass
 

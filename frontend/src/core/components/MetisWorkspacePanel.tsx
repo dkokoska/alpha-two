@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowLeft,
   ArrowRight,
   Bell,
   BookmarkPlus,
@@ -16,6 +17,7 @@ import {
   FileText,
   Gamepad2,
   Globe,
+  Headphones,
   HelpCircle,
   ListTodo,
   Loader2,
@@ -25,11 +27,17 @@ import {
   MicOff,
   Monitor,
   Moon,
+  MoreHorizontal,
+  PanelTopClose,
+  PanelTopOpen,
   Pencil,
   PhoneCall,
   PhoneOff,
+  Play,
   Plus,
   Radio,
+  RotateCcw,
+  Scale,
   Send,
   ShieldAlert,
   Sparkles,
@@ -40,15 +48,35 @@ import {
   Terminal,
   Trash2,
   Trophy,
+  Upload,
   Volume2,
   X,
   Zap,
 } from "lucide-react";
+import { MetisAstrolabeOrb, MetisPortraitStage, type MetisMood } from "./MetisPresence";
+
+const Metis3DStage = React.lazy(() =>
+  import("./Metis3DStage").then((m) => ({ default: m.Metis3DStage }))
+);
 import { metisApi } from "../metis/api";
 import { SLASH_COMMANDS, getContextChips } from "../metis/shortcuts";
 import type { MetisController } from "../metis/useMetisController";
-import type { MetisActionCard, MetisMemory, MetisNudge, MetisSpeedMode, MetisThreadMessage } from "../metis/types";
+import type {
+  DebatePrefill,
+  DebateStageState,
+  MetisActionCard,
+  MetisBroadcastShowId,
+  MetisMemory,
+  MetisNoonerEdition,
+  MetisNoonerLatestResponse,
+  MetisNudge,
+  MetisShowEdition,
+  MetisSpeedMode,
+  MetisThreadMessage,
+} from "../metis/types";
 import { FormattedMarkdown } from "./FormattedMarkdown";
+import { MetisDebateDeck } from "./MetisDebateDeck";
+import { MetisNoonerDeck } from "./MetisNoonerDeck";
 import { MetisPhrasesPopover } from "./MetisPhrasesPopover";
 import { MetisTasksTab } from "./MetisTasksTab";
 
@@ -105,6 +133,8 @@ function fmtNudgeAgo(iso?: string): string {
 
 const NUDGE_CAT_LABELS: Record<string, string> = {
   morning_brief: "Morning Brief",
+  nooner: "The Nooner",
+  debate: "Debate Desk",
   day_wrap: "Day Wrap",
   holding_guard: "Holding Guard",
   prebuy: "Pre-Buy Zone",
@@ -159,9 +189,20 @@ interface Props {
   theme?: MetisStageTheme;
   onNavigateMain?: (hash: string) => void;
   requestedTab?: { tab: MetisTab; seq: number } | null;
+  requestedShow?: { showId: MetisBroadcastShowId; seq: number } | null;
+  onBroadcastEditionChange?: (info: {
+    showId: MetisBroadcastShowId;
+    showLabel: string;
+    edition: MetisShowEdition | MetisNoonerEdition | null;
+  }) => void;
+  externalAvatarStage?: boolean;
+  onFocusAvatarStage?: () => void;
+  onDebateStageChange?: (state: DebateStageState | null) => void;
+  onActiveTabChange?: (tab: MetisTab) => void;
+  debatePrefill?: DebatePrefill | null;
 }
 
-export type MetisTab = "chat" | "tasks" | "arcade" | "memory" | "comms";
+export type MetisTab = "chat" | "nooner" | "debate" | "tasks" | "arcade" | "memory" | "comms";
 
 const IS_STANDALONE_ALPHA = import.meta.env.VITE_ALPHA_STANDALONE === "true";
 const IS_STANDALONE_BRIEFCASE = import.meta.env.VITE_BRIEFCASE_STANDALONE === "true";
@@ -199,9 +240,20 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
   theme,
   onNavigateMain,
   requestedTab = null,
+  requestedShow = null,
+  onBroadcastEditionChange,
+  externalAvatarStage = false,
+  onFocusAvatarStage,
+  onDebateStageChange,
+  onActiveTabChange,
+  debatePrefill = null,
 }) => {
   const isStage = variant === "stage";
   const [activeTab, setActiveTab] = useState<MetisTab>("chat");
+
+  useEffect(() => {
+    onActiveTabChange?.(activeTab);
+  }, [activeTab, onActiveTabChange]);
   const [chatInput, setChatInput] = useState("");
   const [phrasesOpen, setPhrasesOpen] = useState(false);
   const [slashIndex, setSlashIndex] = useState(0);
@@ -226,6 +278,26 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
   const [briefingBusy, setBriefingBusy] = useState<"morning" | "day_wrap" | null>(null);
   const [expandedNudgeIds, setExpandedNudgeIds] = useState<Record<number, boolean>>({});
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [audioMenuOpen, setAudioMenuOpen] = useState(false);
+  const audioMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!audioMenuOpen) return;
+    const onPointerDown = (ev: MouseEvent) => {
+      if (audioMenuRef.current && !audioMenuRef.current.contains(ev.target as Node)) {
+        setAudioMenuOpen(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setAudioMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [audioMenuOpen]);
   const [capturingKey, setCapturingKey] = useState<string | null>(null);
 
   const chatTextareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -331,16 +403,148 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
   const [quietEnabled, setQuietEnabled] = useState(cfg?.quiet_hours_enabled ?? true);
   const [quietStart, setQuietStart] = useState(cfg?.quiet_hours_start ?? 22);
   const [quietEnd, setQuietEnd] = useState(cfg?.quiet_hours_end ?? 7);
+  const [quietFlashMode, setQuietFlashMode] = useState<"silent" | "audible" | "block">(
+    cfg?.quiet_hours_flash_mode || "silent"
+  );
   const [proMorning, setProMorning] = useState(cfg?.proactive_morning_brief ?? true);
-  const [morningHour, setMorningHour] = useState(cfg?.morning_brief_hour ?? 8);
+  const [morningHour, setMorningHour] = useState(cfg?.morning_brief_hour ?? 9);
+  const [proNooner, setProNooner] = useState(cfg?.proactive_nooner ?? true);
+  const [noonerHour, setNoonerHour] = useState(cfg?.nooner_hour ?? 12);
+  const [noonerTgVoice, setNoonerTgVoice] = useState(cfg?.nooner_telegram_voice ?? true);
+  const [noonerLatest, setNoonerLatest] = useState<MetisNoonerLatestResponse | null>(null);
+  const [noonerBannerDismissed, setNoonerBannerDismissed] = useState<string>("");
+  const [noonerAutoPlayNonce, setNoonerAutoPlayNonce] = useState(0);
   const [proCloseWrap, setProCloseWrap] = useState(cfg?.proactive_close_wrap ?? true);
-  const [closeWrapHour, setCloseWrapHour] = useState(cfg?.close_wrap_hour ?? 16);
+  const [closeWrapHour, setCloseWrapHour] = useState(cfg?.close_wrap_hour ?? 17);
   const [proPrebuy, setProPrebuy] = useState(cfg?.proactive_prebuy_alerts ?? true);
   const [proHoldings, setProHoldings] = useState(cfg?.proactive_holding_alerts ?? true);
   const [proSports, setProSports] = useState(cfg?.proactive_sports_alerts ?? true);
   const [proEmailDigest, setProEmailDigest] = useState(Boolean(cfg?.proactive_email_morning_digest));
-  const [tgFilter, setTgFilter] = useState(cfg?.telegram_nudge_filter || "all");
+  const [tgFilter, setTgFilter] = useState(cfg?.telegram_nudge_filter || "streamlined");
   const [webSearchEnabled, setWebSearchEnabled] = useState(cfg?.web_search_enabled ?? true);
+  const [ttsVoice, setTtsVoice] = useState(cfg?.tts_voice || "blend_transatlantic");
+  const [ttsSpeed, setTtsSpeed] = useState(cfg?.tts_speed ?? 1.0);
+  const [ttsAutoSpeak, setTtsAutoSpeak] = useState(Boolean(cfg?.tts_auto_speak));
+  const [autoMemoryEnabled, setAutoMemoryEnabled] = useState(cfg?.auto_memory_enabled ?? true);
+  const [avatarMode, setAvatarMode] = useState<string>(cfg?.avatar_mode || "3d");
+  const [consolidatingMem, setConsolidatingMem] = useState(false);
+  const [drawerPortraitOpen, setDrawerPortraitOpen] = useState(true);
+  const [stageBackdropLevel, setStageBackdropLevel] = useState<"auto" | "vivid" | "subtle" | "off">(() => {
+    try {
+      const saved = localStorage.getItem("credenza.metis.stageBackdropLevel");
+      if (saved === "auto" || saved === "vivid" || saved === "subtle" || saved === "off") {
+        return saved;
+      }
+      return "auto";
+    } catch {
+      return "auto";
+    }
+  });
+  const lastNonOffBackdropRef = useRef<"auto" | "vivid" | "subtle">(
+    stageBackdropLevel === "off" ? "auto" : stageBackdropLevel
+  );
+  const [stageVrmVersion, setStageVrmVersion] = useState(0);
+  const [stageVrmBusy, setStageVrmBusy] = useState(false);
+  const [stageHasCustomVrm, setStageHasCustomVrm] = useState(false);
+  const stageVrmInputRef = useRef<HTMLInputElement | null>(null);
+  const [stageMenuOpen, setStageMenuOpen] = useState(false);
+  const [composerToolsOpen, setComposerToolsOpen] = useState(false);
+  const [transcriptExpanded, setTranscriptExpanded] = useState(false);
+  const [pinningTranscript, setPinningTranscript] = useState(false);
+  const stageMenuRef = useRef<HTMLDivElement | null>(null);
+  const composerToolsRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (stageBackdropLevel !== "off") {
+      lastNonOffBackdropRef.current = stageBackdropLevel;
+    }
+    try {
+      localStorage.setItem("credenza.metis.stageBackdropLevel", stageBackdropLevel);
+    } catch {
+      // ignore storage errors
+    }
+  }, [stageBackdropLevel]);
+
+  useEffect(() => {
+    if (!isStage) return;
+    let active = true;
+    metisApi
+      .getVrmStatus()
+      .then((st) => {
+        if (active) setStageHasCustomVrm(Boolean(st.has_custom_vrm));
+      })
+      .catch(() => {
+        // non-fatal
+      });
+    return () => {
+      active = false;
+    };
+  }, [isStage]);
+
+  const handleStageUploadVrm = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setStageVrmBusy(true);
+    try {
+      await metisApi.uploadVrm(file);
+      setStageHasCustomVrm(true);
+      setStageVrmVersion((v) => v + 1);
+      window.dispatchEvent(new CustomEvent("metis-vrm-updated"));
+      setStatusNotice({ ok: true, text: `Uploaded custom avatar "${file.name}".` });
+    } catch (err) {
+      setStatusNotice({ ok: false, text: err instanceof Error ? err.message : "VRM upload failed." });
+    } finally {
+      setStageVrmBusy(false);
+    }
+  };
+
+  const handleStageResetVrm = async () => {
+    setStageVrmBusy(true);
+    try {
+      await metisApi.deleteVrm();
+      setStageHasCustomVrm(false);
+      setStageVrmVersion((v) => v + 1);
+      window.dispatchEvent(new CustomEvent("metis-vrm-updated"));
+      setStatusNotice({ ok: true, text: "Restored default Oracle avatar." });
+    } catch (err) {
+      setStatusNotice({ ok: false, text: err instanceof Error ? err.message : "Failed to remove custom VRM." });
+    } finally {
+      setStageVrmBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!stageMenuOpen && !composerToolsOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (stageMenuOpen && stageMenuRef.current && !stageMenuRef.current.contains(target)) {
+        setStageMenuOpen(false);
+      }
+      if (composerToolsOpen && composerToolsRef.current && !composerToolsRef.current.contains(target)) {
+        setComposerToolsOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setStageMenuOpen(false);
+        setComposerToolsOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocClick);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [stageMenuOpen, composerToolsOpen]);
+
+  useEffect(() => {
+    if (!isStage || !chatTextareaRef.current) return;
+    const el = chatTextareaRef.current;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(104, Math.max(34, el.scrollHeight))}px`;
+  }, [chatInput, isStage, activeTab]);
 
   const [gmailEnabled, setGmailEnabled] = useState(Boolean(cfg?.gmail_enabled));
   const [gmailMode, setGmailMode] = useState(cfg?.gmail_auth_mode || "app_password");
@@ -360,6 +564,27 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
   const cfgSyncedIdRef = useRef(false);
 
   useEffect(() => {
+    let active = true;
+    const loadNooner = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      metisApi
+        .getNoonerLatest()
+        .then((res) => {
+          if (active) setNoonerLatest(res);
+        })
+        .catch(() => {
+          // non-fatal
+        });
+    };
+    loadNooner();
+    const id = window.setInterval(loadNooner, 5 * 60_000);
+    return () => {
+      active = false;
+      window.clearInterval(id);
+    };
+  }, [controller.nudges.length]);
+
+  useEffect(() => {
     if (!cfg || cfgSyncedIdRef.current) return;
     setVoiceVal(cfg.voice || "Aoede");
     setWakeDefault(Boolean(cfg.wake_word_default_on));
@@ -369,16 +594,25 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
     setQuietEnabled(cfg.quiet_hours_enabled ?? true);
     setQuietStart(cfg.quiet_hours_start ?? 22);
     setQuietEnd(cfg.quiet_hours_end ?? 7);
+    setQuietFlashMode(cfg.quiet_hours_flash_mode || "silent");
     setProMorning(cfg.proactive_morning_brief ?? true);
-    setMorningHour(cfg.morning_brief_hour ?? 8);
+    setMorningHour(cfg.morning_brief_hour ?? 9);
+    setProNooner(cfg.proactive_nooner ?? true);
+    setNoonerHour(cfg.nooner_hour ?? 12);
+    setNoonerTgVoice(cfg.nooner_telegram_voice ?? true);
     setProCloseWrap(cfg.proactive_close_wrap ?? true);
-    setCloseWrapHour(cfg.close_wrap_hour ?? 16);
+    setCloseWrapHour(cfg.close_wrap_hour ?? 17);
     setProPrebuy(cfg.proactive_prebuy_alerts ?? true);
     setProHoldings(cfg.proactive_holding_alerts ?? true);
     setProSports(cfg.proactive_sports_alerts ?? true);
     setProEmailDigest(Boolean(cfg.proactive_email_morning_digest));
-    setTgFilter(cfg.telegram_nudge_filter || "all");
+    setTgFilter(cfg.telegram_nudge_filter || "streamlined");
     setWebSearchEnabled(cfg.web_search_enabled ?? true);
+    setTtsVoice(cfg.tts_voice || "blend_transatlantic");
+    setTtsSpeed(cfg.tts_speed ?? 1.0);
+    setTtsAutoSpeak(Boolean(cfg.tts_auto_speak));
+    setAutoMemoryEnabled(cfg.auto_memory_enabled ?? true);
+    setAvatarMode(cfg.avatar_mode || "3d");
     setGmailEnabled(Boolean(cfg.gmail_enabled));
     setGmailMode(cfg.gmail_auth_mode || "app_password");
     setGmailAddr(cfg.gmail_address || "");
@@ -386,6 +620,14 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
     setTgEnabled(Boolean(cfg.telegram_enabled));
     cfgSyncedIdRef.current = true;
   }, [cfg]);
+
+  useEffect(() => {
+    if (!cfg) return;
+    if (cfg.tts_voice) setTtsVoice(cfg.tts_voice);
+    if (typeof cfg.tts_speed === "number") setTtsSpeed(cfg.tts_speed);
+    if (typeof cfg.tts_auto_speak === "boolean") setTtsAutoSpeak(cfg.tts_auto_speak);
+    if (cfg.avatar_mode) setAvatarMode(cfg.avatar_mode);
+  }, [cfg?.tts_voice, cfg?.tts_speed, cfg?.tts_auto_speak, cfg?.avatar_mode]);
 
   useEffect(() => {
     const onOAuthMsg = (ev: MessageEvent) => {
@@ -456,6 +698,69 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
     if (overrideText === undefined) setChatInput("");
     setPhrasesOpen(false);
     shouldAutoScrollRef.current = true;
+
+    const noonerMatch = txt.match(/^\/nooner(?:\s+([a-zA-Z]+))?$/i);
+    if (noonerMatch) {
+      const sub = (noonerMatch[1] || "").toLowerCase();
+      if (sub === "refresh" || sub === "rebuild" || sub === "recreate" || sub === "new") {
+        setActiveTab("nooner");
+        setStatusNotice({ ok: true, text: "Regenerating today's Nooner broadcast…" });
+        try {
+          const res = await metisApi.generateNooner({
+            force: true,
+            deliver_telegram: false,
+            synthesize_audio: true,
+          });
+          setNoonerLatest(res);
+          setStatusNotice({ ok: true, text: "Today's Nooner has been recreated!" });
+        } catch (err) {
+          setStatusNotice({
+            ok: false,
+            text: err instanceof Error ? err.message : "Failed to recreate The Nooner.",
+          });
+        }
+        return;
+      }
+      if (sub === "telegram" || sub === "send") {
+        const edDate = noonerLatest?.edition?.edition_date || noonerLatest?.today_date;
+        if (!edDate) {
+          setStatusNotice({ ok: false, text: "No Nooner edition yet — run /nooner refresh first." });
+          return;
+        }
+        try {
+          const res = await metisApi.sendNoonerTelegram(edDate);
+          setStatusNotice({
+            ok: true,
+            text: res.voice_sent
+              ? "Sent The Nooner digest + voice note to Telegram!"
+              : "Sent The Nooner digest to Telegram.",
+          });
+        } catch (err) {
+          setStatusNotice({
+            ok: false,
+            text: err instanceof Error ? err.message : "Telegram send failed.",
+          });
+        }
+        return;
+      }
+      setActiveTab("nooner");
+      if (sub === "play") {
+        setNoonerAutoPlayNonce((n) => n + 1);
+      }
+      if (noonerLatest?.edition?.edition_date) {
+        void metisApi
+          .markNoonerPlayed(noonerLatest.edition.edition_date)
+          .then((res) => setNoonerLatest(res))
+          .catch(() => undefined);
+      } else {
+        void metisApi
+          .getNoonerLatest()
+          .then((res) => setNoonerLatest(res))
+          .catch(() => undefined);
+      }
+      return;
+    }
+
     await controller.sendChat(txt, speedModeOverride ? { speedModeOverride } : undefined);
   };
 
@@ -689,8 +994,12 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
         quiet_hours_enabled: quietEnabled,
         quiet_hours_start: quietStart,
         quiet_hours_end: quietEnd,
+        quiet_hours_flash_mode: quietFlashMode,
         proactive_morning_brief: proMorning,
         morning_brief_hour: morningHour,
+        proactive_nooner: proNooner,
+        nooner_hour: noonerHour,
+        nooner_telegram_voice: noonerTgVoice,
         proactive_close_wrap: proCloseWrap,
         close_wrap_hour: closeWrapHour,
         proactive_prebuy_alerts: proPrebuy,
@@ -699,6 +1008,11 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
         proactive_email_morning_digest: proEmailDigest,
         telegram_nudge_filter: tgFilter,
         web_search_enabled: webSearchEnabled,
+        tts_voice: ttsVoice,
+        tts_speed: ttsSpeed,
+        tts_auto_speak: ttsAutoSpeak,
+        auto_memory_enabled: autoMemoryEnabled,
+        avatar_mode: avatarMode,
         gmail_enabled: gmailEnabled,
         gmail_auth_mode: gmailMode,
         gmail_address: gmailAddr.trim(),
@@ -848,116 +1162,806 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
 
   const liveActive = controller.liveStatus !== "idle";
 
+  const metisIsSpeaking =
+    controller.liveStatus === "speaking" ||
+    (controller.ttsSpeaking && controller.activeAudioSpeaker !== "opponent");
+  const opponentIsSpeaking =
+    controller.ttsSpeaking && controller.activeAudioSpeaker === "opponent";
+
+  const currentMood: MetisMood =
+    metisIsSpeaking
+      ? "speaking"
+      : opponentIsSpeaking || controller.liveStatus === "listening" || controller.wakeListening || controller.tabListenActive
+      ? "listening"
+      : controller.chatLoading || Boolean(controller.streamStatus)
+      ? "thinking"
+      : controller.inQuietHours
+      ? "sleeping"
+      : "idle";
+
+  const showPortraitBanner = avatarMode !== "orb" && (isStage ? stageBackdropLevel !== "off" : drawerPortraitOpen);
+  const use3dAvatar = avatarMode === "3d" || avatarMode === "hybrid";
+  const togglePortraitBanner = () => {
+    if (isStage) {
+      setStageBackdropLevel((cur) => (cur === "off" ? lastNonOffBackdropRef.current : "off"));
+    } else {
+      setDrawerPortraitOpen((v) => !v);
+    }
+  };
+
+  const hasConversation =
+    controller.messages.length > 0 || controller.liveTurns.length > 0 || controller.chatLoading;
+  const backdropOpacity =
+    activeTab === "nooner"
+      ? liveActive || controller.ttsSpeaking
+        ? 0.68
+        : 0.42
+      : stageBackdropLevel === "vivid"
+      ? hasConversation
+        ? 0.38
+        : 0.72
+      : stageBackdropLevel === "subtle"
+      ? hasConversation
+        ? 0.14
+        : 0.34
+      : liveActive || controller.ttsSpeaking
+      ? 0.68
+      : hasConversation
+      ? 0.22
+      : 0.56;
+
   return (
-    <div className="flex flex-col h-full min-h-0 gap-2.5">
-      {/* Header Bar: Identity + Wake Word + Live Talk + Screen Peek */}
-      <div className={`flex flex-wrap items-center justify-between gap-2 pb-2 border-b ${cls.divider} shrink-0`}>
-        <div className="flex items-center gap-2 min-w-0">
-          <div className={`inline-flex items-center gap-1.5 font-bold uppercase tracking-wider ${isStage ? "text-2xl" : "text-sm"} ${cls.accentText}`}>
-            <Sparkles className={isStage ? "w-6 h-6" : "w-4 h-4"} />
-            Metis
+    <div
+      className={
+        isStage
+          ? `relative flex flex-col h-full min-h-0 overflow-hidden transition-shadow duration-500 ${
+              currentMood === "speaking"
+                ? "shadow-[inset_0_0_48px_rgba(212,168,83,0.16)]"
+                : currentMood === "listening"
+                ? "shadow-[inset_0_0_48px_rgba(56,189,248,0.16)]"
+                : currentMood === "thinking"
+                ? "shadow-[inset_0_0_40px_rgba(139,92,246,0.12)]"
+                : ""
+            }`
+          : "flex flex-col h-full min-h-0 gap-2"
+      }
+    >
+      {isStage && !externalAvatarStage && (activeTab === "chat" || activeTab === "nooner") && avatarMode !== "orb" && stageBackdropLevel !== "off" && (
+        <div className="absolute inset-0 z-0 pointer-events-none overflow-hidden">
+          <div
+            className="h-full w-full transition-opacity duration-500"
+            style={{ opacity: backdropOpacity }}
+          >
+            {use3dAvatar ? (
+              <Suspense
+                fallback={
+                  <MetisPortraitStage
+                    mood={currentMood}
+                    backdropMode
+                    statusLabel={controller.streamStatus || undefined}
+                    getAudioEnergy={controller.getAudioEnergy}
+                    className="h-full w-full"
+                  />
+                }
+              >
+                <Metis3DStage
+                  mood={currentMood}
+                  backdropMode
+                  vrmVersion={stageVrmVersion}
+                  statusLabel={controller.streamStatus || undefined}
+                  getAudioEnergy={controller.getAudioEnergy}
+                  activeTtsEngine={controller.lastTtsEngine}
+                  className="h-full w-full"
+                />
+              </Suspense>
+            ) : (
+              <MetisPortraitStage
+                mood={currentMood}
+                backdropMode
+                statusLabel={controller.streamStatus || undefined}
+                getAudioEnergy={controller.getAudioEnergy}
+                className="h-full w-full"
+              />
+            )}
           </div>
-          <span className={`rounded-full border font-semibold ${isStage ? "px-2.5 py-1 text-xs" : "px-2 py-0.5 text-[10.5px]"} ${
-            liveActive
-              ? "bg-emerald-500/20 border-emerald-500/45 text-emerald-300 animate-pulse"
-              : controller.wakeListening
-              ? "bg-cyan-500/15 border-cyan-500/40 text-cyan-300"
-              : `${cls.badge} ${cls.textMuted}`
-          }`}>
-            {controller.liveStatus === "speaking"
-              ? "Speaking"
-              : controller.liveStatus === "listening"
-              ? "Live Mic"
-              : controller.liveStatus === "connecting"
-              ? "Connecting..."
-              : controller.wakeListening
-              ? 'Listening "Metis"'
-              : "Standby"}
-          </span>
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#060a14]/55 via-transparent to-[#060a14]/75" />
+        </div>
+      )}
+
+      <div className={isStage ? "relative z-10 flex flex-col h-full min-h-0 gap-2 p-3" : "contents"}>
+      {/* Header Bar: Consolidated Chat-First Header (Stage) vs Standard Header (Drawer) */}
+      <div className={`relative z-30 flex flex-wrap items-center justify-between gap-1.5 pb-2 border-b ${cls.divider} shrink-0 ${isStage ? "rounded-t-xl -mx-1 px-1 backdrop-blur-[2px]" : ""}`}>
+        <div className="flex items-center gap-2 min-w-0">
+          <button
+            type="button"
+            onClick={() => {
+              if (externalAvatarStage) {
+                onFocusAvatarStage?.();
+              } else {
+                togglePortraitBanner();
+              }
+            }}
+            title={
+              externalAvatarStage
+                ? "Show Metis stage"
+                : showPortraitBanner
+                ? "Collapse Metis stage"
+                : "Expand animated Metis portrait"
+            }
+            className="inline-flex items-center gap-1.5 rounded-full transition hover:brightness-110 shrink-0"
+          >
+            <MetisAstrolabeOrb
+              mood={currentMood}
+              size={isStage ? 30 : 28}
+              getAudioEnergy={controller.getAudioEnergy}
+            />
+            <span className={`font-bold uppercase tracking-wider ${isStage ? "text-base" : "text-sm"} ${cls.accentText}`}>
+              Metis
+            </span>
+          </button>
+          {!externalAvatarStage && (
+            <span className={`rounded-full border font-semibold whitespace-nowrap shrink-0 px-2 py-0.5 text-[10.5px] ${
+              liveActive || controller.ttsSpeaking
+                ? "bg-emerald-500/20 border-emerald-500/45 text-emerald-300 animate-pulse"
+                : controller.wakeListening
+                ? "bg-cyan-500/15 border-cyan-500/40 text-cyan-300"
+                : `${cls.badge} ${cls.textMuted}`
+            }`}>
+              {controller.liveStatus === "speaking" || controller.ttsSpeaking
+                ? "Speaking"
+                : controller.liveStatus === "listening"
+                ? "Live Mic"
+                : controller.liveStatus === "connecting"
+                ? "Connecting..."
+                : controller.chatLoading
+                ? "Thinking…"
+                : controller.wakeListening
+                ? 'Listening "Metis"'
+                : "Standby"}
+            </span>
+          )}
           {controller.inQuietHours && (
-            <span className={`px-2 py-0.5 rounded bg-slate-800 border border-slate-700 ${isStage ? "text-xs" : "text-[10px]"} text-slate-400`}>
-              Quiet Hours
+            <span className={`hidden sm:inline px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] text-slate-400 shrink-0`}>
+              Quiet
             </span>
           )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {controller.wakeSupported && (
+          {isStage && activeTab !== "chat" && (
             <button
               type="button"
-              onClick={() => controller.setOnDuty(!controller.onDuty)}
-              title='Listen locally for "Metis" wake phrase (0 cloud tokens until triggered)'
-              className={`inline-flex items-center gap-1 rounded-lg border font-semibold transition ${
-                isStage ? "px-3 py-1.5 text-sm" : "px-2.5 py-1 text-xs"
-              } ${
-                controller.onDuty
-                  ? "bg-cyan-500/20 border-cyan-500/45 text-cyan-200"
-                  : `${cls.badge} ${cls.textMuted}`
-              }`}
+              onClick={() => {
+                if (activeTab === "nooner" && controller.ttsSpeaking) {
+                  controller.stopTts();
+                }
+                setActiveTab("chat");
+              }}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-semibold ${cls.accentSoft} hover:brightness-110 transition`}
             >
-              <Radio className={isStage ? "w-4 h-4" : "w-3.5 h-3.5"} />
-              On Duty
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Chat
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={controller.toggleLiveVoice}
-            title="Start or end Gemini Live voice call (Ctrl+Space)"
-            className={`inline-flex items-center gap-1 rounded-lg font-bold transition ${
-              isStage ? "px-3 py-1.5 text-sm" : "px-2.5 py-1 text-xs"
-            } ${
-              liveActive
-                ? "bg-rose-500 hover:bg-rose-400 text-slate-950"
-                : cls.accentBtn
-            }`}
-          >
-            {liveActive ? <PhoneOff className={isStage ? "w-4 h-4" : "w-3.5 h-3.5"} /> : <PhoneCall className={isStage ? "w-4 h-4" : "w-3.5 h-3.5"} />}
-            {liveActive ? "Sleep" : "Talk"}
-          </button>
+          {isStage && activeTab === "chat" && (
+            <div className="flex items-center gap-1 min-w-0">
+              <select
+                value={controller.threadId ? String(controller.threadId) : ""}
+                onFocus={() => void controller.refreshThreads()}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  if (v) void controller.selectThread(Number(v));
+                  else controller.resetChat();
+                }}
+                title="Switch Metis conversation thread"
+                className={`truncate rounded-lg border max-w-[160px] px-2 py-1 text-xs ${cls.input}`}
+              >
+                <option value="">New Thread</option>
+                {controller.threads.map((th) => (
+                  <option key={th.id} value={String(th.id)}>
+                    {th.title} ({th.message_count})
+                  </option>
+                ))}
+              </select>
+              {(controller.messages.length > 0 || controller.liveTurns.length > 0 || controller.threadId !== null) && (
+                <button
+                  type="button"
+                  onClick={controller.resetChat}
+                  title="New thread"
+                  className={`p-1 rounded-lg border ${cls.badge} ${cls.textMuted} hover:text-cyan-300`}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {controller.threadId !== null && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (controller.threadId !== null) void controller.deleteThread(controller.threadId);
+                  }}
+                  title="Delete current thread"
+                  className={`p-1 rounded-lg ${cls.textMuted} hover:text-rose-400`}
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          )}
 
-          {liveActive && (
+          {isStage && externalAvatarStage ? (
+            <>
+              {controller.ttsSpeaking && !liveActive && (
+                <button
+                  type="button"
+                  onClick={controller.stopTts}
+                  title="Stop Metis speaking"
+                  className="inline-flex items-center gap-1 rounded-lg bg-rose-500/90 hover:bg-rose-400 text-slate-950 font-bold transition px-2.5 py-1 text-xs"
+                >
+                  <Square className="w-3 h-3 fill-current" />
+                  Stop
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={controller.toggleLiveVoice}
+                title="Start or end Gemini Live voice call (Ctrl+Space)"
+                className={`inline-flex items-center gap-1 rounded-lg font-bold transition px-2.5 py-1 text-xs ${
+                  liveActive
+                    ? "bg-rose-500 hover:bg-rose-400 text-slate-950"
+                    : cls.accentBtn
+                }`}
+              >
+                {liveActive ? <PhoneOff className="w-3.5 h-3.5" /> : <PhoneCall className="w-3.5 h-3.5" />}
+                {liveActive ? "Sleep" : "Talk"}
+              </button>
+
+              {liveActive && (
+                <button
+                  type="button"
+                  onClick={() => controller.setLiveMuted(!controller.liveMuted)}
+                  title={controller.liveMuted ? "Unmute mic" : "Mute mic"}
+                  className={`p-1.5 rounded-lg border ${
+                    controller.liveMuted
+                      ? "bg-amber-500/20 border-amber-500/45 text-amber-200"
+                      : `${cls.badge} ${cls.textSecondary}`
+                  }`}
+                >
+                  {controller.liveMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => void controller.toggleTabListen()}
+                title="Listen to Chrome tab or desktop audio (local faster-whisper transcription)"
+                className={`inline-flex items-center gap-1 rounded-lg border font-semibold transition px-2 py-1 text-xs ${
+                  controller.tabListenActive
+                    ? "bg-cyan-500/20 border-cyan-400/55 text-cyan-200 animate-pulse"
+                    : `${cls.badge} ${cls.textMuted} hover:text-cyan-200`
+                }`}
+              >
+                <Headphones className="w-3.5 h-3.5" />
+                <span className="hidden xl:inline">Co-Watch</span>
+              </button>
+
+              <div ref={audioMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setAudioMenuOpen((v) => !v)}
+                  title="Wake word & screen sharing controls"
+                  aria-expanded={audioMenuOpen}
+                  className={`relative inline-flex items-center gap-1 rounded-lg border font-semibold transition px-2 py-1 text-xs ${
+                    audioMenuOpen ? cls.accentSoft : `${cls.badge} ${cls.textMuted} hover:text-white`
+                  }`}
+                >
+                  <Radio className="w-3.5 h-3.5" />
+                  <ChevronDown className="w-3 h-3" />
+                  {(controller.onDuty || controller.screenPeekActive) && (
+                    <span
+                      className={`absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full ring-2 ring-[#070b14] ${
+                        controller.screenPeekActive ? "bg-emerald-400" : "bg-cyan-400"
+                      }`}
+                    />
+                  )}
+                </button>
+                {audioMenuOpen && (
+                  <div className={`absolute right-0 top-full mt-1.5 z-40 w-60 rounded-xl border ${cls.border} bg-[#0b1220]/98 backdrop-blur-md shadow-2xl p-1.5 space-y-1 text-xs`}>
+                    {controller.wakeSupported && (
+                      <button
+                        type="button"
+                        onClick={() => controller.setOnDuty(!controller.onDuty)}
+                        className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-slate-200 hover:bg-slate-800/80 transition"
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <Radio className={`w-3.5 h-3.5 ${controller.onDuty ? "text-cyan-400" : "text-slate-400"}`} />
+                          <span>On Duty (&ldquo;Metis&rdquo; wake)</span>
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                            controller.onDuty
+                              ? "bg-cyan-500/20 text-cyan-200"
+                              : "bg-slate-800 text-slate-400"
+                          }`}
+                        >
+                          {controller.onDuty ? "ON" : "OFF"}
+                        </span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (controller.screenPeekActive) controller.stopScreenPeek();
+                        else void controller.startScreenPeek();
+                        setAudioMenuOpen(false);
+                      }}
+                      className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-slate-200 hover:bg-slate-800/80 transition"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        {controller.screenPeekActive ? (
+                          <Eye className="w-3.5 h-3.5 text-emerald-400" />
+                        ) : (
+                          <EyeOff className="w-3.5 h-3.5 text-slate-400" />
+                        )}
+                        <span>Screen Peek</span>
+                      </span>
+                      <span
+                        className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                          controller.screenPeekActive
+                            ? "bg-emerald-500/20 text-emerald-200"
+                            : "bg-slate-800 text-slate-400"
+                        }`}
+                      >
+                        {controller.screenPeekActive ? "ON" : "OFF"}
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              {controller.wakeSupported && (
+                <button
+                  type="button"
+                  onClick={() => controller.setOnDuty(!controller.onDuty)}
+                  title='Listen locally for "Metis" wake phrase (0 cloud tokens until triggered)'
+                  className={`inline-flex items-center gap-1 rounded-lg border font-semibold transition ${
+                    isStage ? "px-2 py-1 text-xs" : "px-2.5 py-1 text-xs"
+                  } ${
+                    controller.onDuty
+                      ? "bg-cyan-500/20 border-cyan-500/45 text-cyan-200"
+                      : `${cls.badge} ${cls.textMuted}`
+                  }`}
+                >
+                  <Radio className="w-3.5 h-3.5" />
+                  <span className={isStage ? "hidden xl:inline" : ""}>On Duty</span>
+                </button>
+              )}
+
+              {controller.ttsSpeaking && !liveActive && (
+                <button
+                  type="button"
+                  onClick={controller.stopTts}
+                  title="Stop Metis speaking"
+                  className="inline-flex items-center gap-1 rounded-lg bg-rose-500/90 hover:bg-rose-400 text-slate-950 font-bold transition px-2.5 py-1 text-xs"
+                >
+                  <Square className="w-3 h-3 fill-current" />
+                  Stop
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={controller.toggleLiveVoice}
+                title="Start or end Gemini Live voice call (Ctrl+Space)"
+                className={`inline-flex items-center gap-1 rounded-lg font-bold transition ${
+                  isStage ? "px-2.5 py-1 text-xs" : "px-2.5 py-1 text-xs"
+                } ${
+                  liveActive
+                    ? "bg-rose-500 hover:bg-rose-400 text-slate-950"
+                    : cls.accentBtn
+                }`}
+              >
+                {liveActive ? <PhoneOff className="w-3.5 h-3.5" /> : <PhoneCall className="w-3.5 h-3.5" />}
+                {liveActive ? "Sleep" : "Talk"}
+              </button>
+
+              {liveActive && (
+                <button
+                  type="button"
+                  onClick={() => controller.setLiveMuted(!controller.liveMuted)}
+                  title={controller.liveMuted ? "Unmute mic" : "Mute mic"}
+                  className={`p-1.5 rounded-lg border ${
+                    controller.liveMuted
+                      ? "bg-amber-500/20 border-amber-500/45 text-amber-200"
+                      : `${cls.badge} ${cls.textSecondary}`
+                  }`}
+                >
+                  {controller.liveMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (controller.screenPeekActive) controller.stopScreenPeek();
+                  else void controller.startScreenPeek();
+                }}
+                title="Share screen snapshot / live frames so Metis can see your game or workspace"
+                className={`inline-flex items-center gap-1 rounded-lg border font-semibold transition ${
+                  isStage ? "p-1.5 text-xs" : "px-2 py-1 text-xs"
+                } ${
+                  controller.screenPeekActive
+                    ? "bg-emerald-500/20 border-emerald-500/45 text-emerald-200"
+                    : `${cls.badge} ${cls.textMuted}`
+                }`}
+              >
+                {controller.screenPeekActive ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                {!isStage && "Peek"}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void controller.toggleTabListen()}
+                title="Listen to Chrome tab or desktop audio (local faster-whisper CPU transcription)"
+                className={`inline-flex items-center gap-1 rounded-lg border font-semibold transition ${
+                  isStage ? "p-1.5 text-xs" : "px-2 py-1 text-xs"
+                } ${
+                  controller.tabListenActive
+                    ? "bg-cyan-500/20 border-cyan-400/55 text-cyan-200 animate-pulse"
+                    : `${cls.badge} ${cls.textMuted} hover:text-cyan-200`
+                }`}
+              >
+                <Headphones className="w-3.5 h-3.5" />
+                {!isStage && "Listen"}
+              </button>
+            </>
+          )}
+
+          {isStage && !externalAvatarStage && avatarMode !== "orb" && activeTab === "chat" && (
             <button
               type="button"
-              onClick={() => controller.setLiveMuted(!controller.liveMuted)}
-              title={controller.liveMuted ? "Unmute mic" : "Mute mic"}
-              className={`p-1.5 rounded-lg border ${
-                controller.liveMuted
-                  ? "bg-amber-500/20 border-amber-500/45 text-amber-200"
-                  : `${cls.badge} ${cls.textSecondary}`
-              }`}
+              onClick={togglePortraitBanner}
+              title={stageBackdropLevel !== "off" ? "Hide Metis backdrop" : "Show Metis backdrop"}
+              className={`p-1.5 rounded-lg border transition ${cls.badge} ${cls.textMuted} hover:text-cyan-200`}
             >
-              {controller.liveMuted ? <MicOff className={isStage ? "w-4 h-4" : "w-3.5 h-3.5"} /> : <Mic className={isStage ? "w-4 h-4" : "w-3.5 h-3.5"} />}
+              {stageBackdropLevel !== "off" ? <PanelTopClose className="w-3.5 h-3.5" /> : <PanelTopOpen className="w-3.5 h-3.5" />}
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => {
-              if (controller.screenPeekActive) controller.stopScreenPeek();
-              else void controller.startScreenPeek();
-            }}
-            title="Share screen snapshot / live frames so Metis can see your game or workspace"
-            className={`inline-flex items-center gap-1 rounded-lg border font-semibold transition ${
-              isStage ? "px-3 py-1.5 text-sm" : "px-2 py-1 text-xs"
-            } ${
-              controller.screenPeekActive
-                ? "bg-emerald-500/20 border-emerald-500/45 text-emerald-200"
-                : `${cls.badge} ${cls.textMuted}`
-            }`}
-          >
-            {controller.screenPeekActive ? <Eye className={isStage ? "w-4 h-4" : "w-3.5 h-3.5"} /> : <EyeOff className={isStage ? "w-4 h-4" : "w-3.5 h-3.5"} />}
-            Peek
-          </button>
+          {isStage && (
+            <div ref={stageMenuRef} className="relative">
+              <input
+                ref={stageVrmInputRef}
+                type="file"
+                accept=".vrm,.glb"
+                className="hidden"
+                onChange={(e) => void handleStageUploadVrm(e)}
+              />
+              <button
+                type="button"
+                onClick={() => setStageMenuOpen((v) => !v)}
+                title="More Metis views, backdrop & avatar controls"
+                className={`relative p-1.5 rounded-lg border transition ${
+                  stageMenuOpen || activeTab !== "chat" ? cls.accentSoft : `${cls.badge} ${cls.textMuted} hover:text-white`
+                }`}
+              >
+                <MoreHorizontal className="w-3.5 h-3.5" />
+                {controller.unreadNudgeCount > 0 && (
+                  <span className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-cyan-400 ring-2 ring-[#070b14]" />
+                )}
+              </button>
+              {stageMenuOpen && (
+                <div className={`absolute right-0 top-full mt-1.5 z-40 w-60 rounded-xl border ${cls.border} bg-[#0b1220]/95 backdrop-blur-md shadow-2xl p-1.5 space-y-0.5 text-xs`}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab("chat");
+                      setStageMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg transition ${
+                      activeTab === "chat" ? cls.accentSoft : "text-slate-200 hover:bg-slate-800/80"
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2 font-medium">
+                      <MessageSquare className="w-3.5 h-3.5 text-cyan-400" />
+                      Chat
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab("nooner");
+                      setStageMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg transition ${
+                      activeTab === "nooner" ? cls.accentSoft : "text-slate-200 hover:bg-slate-800/80"
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2 font-medium">
+                      <Sun className="w-3.5 h-3.5 text-amber-400" />
+                      The Nooner
+                    </span>
+                    {noonerLatest?.ready_unplayed && (
+                      <span className="h-2 w-2 rounded-full bg-amber-400 animate-pulse" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab("debate");
+                      setStageMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg transition ${
+                      activeTab === "debate" ? cls.accentSoft : "text-slate-200 hover:bg-slate-800/80"
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2 font-medium">
+                      <Scale className="w-3.5 h-3.5 text-rose-400" />
+                      Debate Desk
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab("memory");
+                      setStageMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg transition ${
+                      activeTab === "memory" ? cls.accentSoft : "text-slate-200 hover:bg-slate-800/80"
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2 font-medium">
+                      <Bell className="w-3.5 h-3.5 text-amber-400" />
+                      Memory &amp; Nudges
+                    </span>
+                    {controller.unreadNudgeCount > 0 && (
+                      <span className="px-1.5 rounded-full bg-cyan-500/20 text-cyan-200 text-[10px] font-bold tabular-nums">
+                        {controller.unreadNudgeCount}
+                      </span>
+                    )}
+                  </button>
+                  {!IS_STANDALONE_APP && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab("arcade");
+                        setStageMenuOpen(false);
+                      }}
+                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg transition ${
+                        activeTab === "arcade" ? cls.accentSoft : "text-slate-200 hover:bg-slate-800/80"
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-2 font-medium">
+                        <Gamepad2 className="w-3.5 h-3.5 text-violet-400" />
+                        Arcade
+                      </span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab("comms");
+                      setStageMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg transition ${
+                      activeTab === "comms" ? cls.accentSoft : "text-slate-200 hover:bg-slate-800/80"
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2 font-medium">
+                      <Mail className="w-3.5 h-3.5 text-emerald-400" />
+                      Comms &amp; Rules
+                    </span>
+                  </button>
+                  {avatarMode !== "orb" && (
+                    <>
+                      {!externalAvatarStage && (
+                        <>
+                          <div className="my-1 border-t border-slate-800" />
+                          <div className="px-2 pt-1 pb-1.5 space-y-1.5">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                              Backdrop
+                            </div>
+                            <div className="grid grid-cols-4 gap-1">
+                              {(
+                                [
+                                  { id: "auto", label: "Auto" },
+                                  { id: "vivid", label: "Vivid" },
+                                  { id: "subtle", label: "Subtle" },
+                                  { id: "off", label: "Off" },
+                                ] as const
+                              ).map((opt) => (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() => setStageBackdropLevel(opt.id)}
+                                  className={`px-1.5 py-1 rounded-md border text-[10.5px] font-semibold transition ${
+                                    stageBackdropLevel === opt.id
+                                      ? cls.accentSoft
+                                      : "border-slate-800 bg-slate-900/70 text-slate-300 hover:text-white"
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </>
+                      )}
+                      <div className="my-1 border-t border-slate-800" />
+                      <div className="px-2 pt-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Avatar
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextMode = use3dAvatar ? "portrait" : "3d";
+                          setAvatarMode(nextMode);
+                          setStageMenuOpen(false);
+                          void metisApi.saveConfig({ avatar_mode: nextMode }).then(() => {
+                            window.dispatchEvent(new CustomEvent("metis-config-updated"));
+                          });
+                        }}
+                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-slate-200 hover:bg-slate-800/80 transition"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+                        {use3dAvatar ? "Switch to 2D Portrait" : "Switch to 3D Stage"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={stageVrmBusy}
+                        onClick={() => {
+                          setStageMenuOpen(false);
+                          stageVrmInputRef.current?.click();
+                        }}
+                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-slate-200 hover:bg-slate-800/80 transition disabled:opacity-50"
+                      >
+                        <Upload className="w-3.5 h-3.5 text-amber-400" />
+                        Upload Custom .vrm / .glb
+                      </button>
+                      {stageHasCustomVrm && (
+                        <button
+                          type="button"
+                          disabled={stageVrmBusy}
+                          onClick={() => {
+                            setStageMenuOpen(false);
+                            void handleStageResetVrm();
+                          }}
+                          className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-rose-300 hover:bg-rose-500/15 transition disabled:opacity-50"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          Reset to Default Oracle
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Sub-Tabs */}
+      {/* Animated 3D / 2D Metis Avatar Stage (Drawer only — Stage renders full-bleed backdrop) */}
+      {!isStage && showPortraitBanner && activeTab === "chat" && (
+        use3dAvatar ? (
+          <Suspense
+            fallback={
+              <MetisPortraitStage
+                mood={currentMood}
+                compact
+                statusLabel={controller.streamStatus || undefined}
+                getAudioEnergy={controller.getAudioEnergy}
+                className="shrink-0"
+              />
+            }
+          >
+            <Metis3DStage
+              mood={currentMood}
+              compact
+              statusLabel={controller.streamStatus || undefined}
+              getAudioEnergy={controller.getAudioEnergy}
+              activeTtsEngine={controller.lastTtsEngine}
+              onSwitchTo2D={() => {
+                setAvatarMode("portrait");
+                void metisApi.saveConfig({ avatar_mode: "portrait" }).then(() => {
+                  window.dispatchEvent(new CustomEvent("metis-config-updated"));
+                });
+              }}
+              className="shrink-0"
+            />
+          </Suspense>
+        ) : (
+          <MetisPortraitStage
+            mood={currentMood}
+            compact
+            statusLabel={controller.streamStatus || undefined}
+            getAudioEnergy={controller.getAudioEnergy}
+            className="shrink-0"
+          />
+        )
+      )}
+
+      {noonerLatest?.ready_unplayed &&
+        noonerLatest.edition &&
+        noonerBannerDismissed !== noonerLatest.edition.edition_date &&
+        activeTab === "chat" && (
+          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/45 bg-amber-950/35 backdrop-blur-md px-3 py-2 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <Sun className="w-4 h-4 text-amber-300 shrink-0" />
+              <div className="min-w-0">
+                <div className="font-bold text-amber-200 truncate">The Nooner is Ready</div>
+                <div className="text-[11px] text-amber-100/80 truncate">{noonerLatest.edition.headline}</div>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  const edDate = noonerLatest.edition!.edition_date;
+                  setActiveTab("nooner");
+                  setNoonerAutoPlayNonce((n) => n + 1);
+                  void metisApi.markNoonerPlayed(edDate).then((res) => setNoonerLatest(res)).catch(() => undefined);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold transition"
+              >
+                <Play className="w-3 h-3 fill-current" />
+                Play
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const edDate = noonerLatest.edition!.edition_date;
+                  setActiveTab("nooner");
+                  void metisApi.markNoonerPlayed(edDate).then((res) => setNoonerLatest(res)).catch(() => undefined);
+                }}
+                className="px-2 py-1 rounded-lg border border-amber-400/40 bg-amber-500/15 text-amber-100 font-semibold hover:bg-amber-500/25 transition"
+              >
+                View
+              </button>
+              <button
+                type="button"
+                onClick={() => setNoonerBannerDismissed(noonerLatest.edition!.edition_date)}
+                title="Dismiss ready banner"
+                className="p-1 rounded text-amber-200/70 hover:text-amber-100"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
+      {controller.ttsError && (
+        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] text-amber-200 shrink-0">
+          Voice: {controller.ttsError}
+        </div>
+      )}
+
+      {/* Sub-Tabs (Drawer only — Stage uses consolidated Chat-first header + More menu) */}
+      {!isStage && (
       <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className={`inline-flex flex-nowrap items-center max-w-full overflow-x-auto rounded-lg border p-0.5 ${cls.sub} ${cls.border} ${isStage ? "text-sm" : "text-xs"} font-semibold`}>
           {(
             [
               { id: "chat", label: "Chat", title: "Live & Chat", icon: MessageSquare, badge: 0, overdue: false },
+              {
+                id: "nooner",
+                label: "Shows",
+                title: "Broadcast Studio — The Nooner, Nightcap, Sunday Roundtable & Collector's Spin",
+                icon: Sun,
+                badge: noonerLatest?.ready_unplayed ? 1 : 0,
+                overdue: false,
+              },
+              {
+                id: "debate",
+                label: "Debate",
+                title: "Two-Voice Debate Desk",
+                icon: Scale,
+                badge: 0,
+                overdue: false,
+              },
               {
                 id: "tasks",
                 label: "Tasks",
@@ -1054,6 +2058,7 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
           </div>
         )}
       </div>
+      )}
 
       {statusNotice && (
         <div
@@ -1142,11 +2147,149 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
             </div>
           )}
 
+          {(controller.tabListenActive || controller.liveTranscriptChunks.length > 0 || controller.tabListenError) && (
+            <div className={`shrink-0 rounded-xl border px-3 py-2 space-y-1.5 ${
+              controller.tabListenError
+                ? "border-rose-500/40 bg-rose-950/35"
+                : "border-cyan-500/40 bg-[#081526]/78 backdrop-blur-md"
+            }`}>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className={`h-2 w-2 rounded-full shrink-0 ${
+                    controller.tabListenActive
+                      ? "bg-cyan-400 animate-pulse"
+                      : "bg-slate-500"
+                  }`} />
+                  <span className="font-bold text-cyan-200 truncate">
+                    {controller.tabListenActive
+                      ? `Listening · ${controller.tabListenSource || "Tab Audio"}`
+                      : `Transcript (${controller.liveTranscriptChunks.length} segments)`}
+                  </span>
+                  {controller.tabListenBusy && (
+                    <Loader2 className="w-3 h-3 animate-spin text-cyan-300 shrink-0" />
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {controller.liveTranscriptChunks.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setTranscriptExpanded((v) => !v)}
+                      className="text-[11px] text-slate-300 hover:text-white"
+                      title={transcriptExpanded ? "Collapse transcript" : "Expand transcript"}
+                    >
+                      {transcriptExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                    </button>
+                  )}
+                  {controller.liveTranscriptChunks.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={controller.clearLiveTranscript}
+                      className="text-[11px] text-slate-400 hover:text-rose-300 font-semibold"
+                    >
+                      Clear
+                    </button>
+                  )}
+                  {controller.tabListenActive && (
+                    <button
+                      type="button"
+                      onClick={() => void controller.stopTabListen()}
+                      className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-200 text-[10px] font-bold hover:bg-rose-500/30"
+                    >
+                      Stop
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {controller.tabListenError && (
+                <div className="text-[11px] text-rose-300">{controller.tabListenError}</div>
+              )}
+
+              {controller.liveTranscriptChunks.length > 0 && (
+                <>
+                  <div className={`${transcriptExpanded ? "max-h-36 overflow-y-auto" : "line-clamp-2"} text-xs text-slate-200 leading-relaxed select-text`}>
+                    {transcriptExpanded
+                      ? controller.liveTranscriptChunks.map((ch) => (
+                          <div key={ch.id} className="py-0.5">
+                            <span className="text-[10px] text-cyan-400/80 font-mono mr-1.5">{ch.ts}</span>
+                            <span>{ch.text}</span>
+                          </div>
+                        ))
+                      : controller.liveTranscriptText}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleSendChat("Summarize the live tab audio transcript concisely.")}
+                      className="px-2 py-0.5 rounded-full border border-cyan-500/35 bg-cyan-500/10 text-cyan-200 text-[10.5px] font-semibold hover:bg-cyan-500/20"
+                    >
+                      Summarize
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleSendChat("Extract any stock tickers, price levels, or catalysts mentioned in the live tab audio transcript.")}
+                      className="px-2 py-0.5 rounded-full border border-emerald-500/35 bg-emerald-500/10 text-emerald-200 text-[10.5px] font-semibold hover:bg-emerald-500/20"
+                    >
+                      Tickers &amp; Catalysts
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleSendChat("List any concrete action items or to-dos from the live tab audio transcript.")}
+                      className="px-2 py-0.5 rounded-full border border-slate-600 bg-slate-800/70 text-slate-200 text-[10.5px] font-semibold hover:bg-slate-700"
+                    >
+                      To-Dos
+                    </button>
+                    <button
+                      type="button"
+                      disabled={pinningTranscript}
+                      onClick={() => {
+                        setPinningTranscript(true);
+                        void controller
+                          .pinCurrentTranscriptToNooner()
+                          .then((pin) => {
+                            setStatusNotice({
+                              ok: true,
+                              text: `Pinned "${pin.title}" to today's Nooner! Run /nooner refresh to include it.`,
+                            });
+                          })
+                          .catch((err) => {
+                            setStatusNotice({
+                              ok: false,
+                              text: err instanceof Error ? err.message : "Failed to pin transcript.",
+                            });
+                          })
+                          .finally(() => setPinningTranscript(false));
+                      }}
+                      className="px-2 py-0.5 rounded-full border border-amber-500/40 bg-amber-500/15 text-amber-200 text-[10.5px] font-semibold hover:bg-amber-500/25 disabled:opacity-50"
+                    >
+                      {pinningTranscript ? "Pinning…" : "Pin to Nooner"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={capturingKey === "listen-mem"}
+                      onClick={() =>
+                        void handleCaptureMemory(
+                          "listen-mem",
+                          `Live Audio · ${controller.tabListenSource || "Tab"}`,
+                          controller.liveTranscriptText,
+                          "note"
+                        )
+                      }
+                      className="px-2 py-0.5 rounded-full border border-violet-500/35 bg-violet-500/15 text-violet-200 text-[10.5px] font-semibold hover:bg-violet-500/25 disabled:opacity-50"
+                    >
+                      Save to Memory
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
           {(() => {
             const unread = controller.nudges.filter((n) => !n.read);
             if (unread.length === 0) return null;
             return (
-              <div className="rounded-xl border border-cyan-500/35 bg-cyan-950/20 px-3 py-2 space-y-1.5 shrink-0">
+              <div className={`rounded-xl border border-cyan-500/35 px-3 py-2 space-y-1.5 shrink-0 ${isStage ? "bg-cyan-950/35 backdrop-blur-md" : "bg-cyan-950/20"}`}>
                 <div className={`flex items-center justify-between gap-2 ${isStage ? "text-sm" : "text-[11px]"}`}>
                   <span className="font-bold text-cyan-300 inline-flex items-center gap-1.5">
                     <Bell className={isStage ? "w-4 h-4" : "w-3 h-3"} />
@@ -1280,6 +2423,178 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
             }}
             className="flex-1 min-h-0 overflow-y-auto space-y-2.5 pr-1"
           >
+            {isStage && controller.messages.length === 0 && controller.liveTurns.length === 0 && !controller.chatLoading && (
+              externalAvatarStage ? (
+                (() => {
+                  const hr = new Date().getHours();
+                  const greeting = hr < 12 ? "Good morning" : hr < 18 ? "Good afternoon" : "Good evening";
+                  const pendingMemCount = controller.pendingMemories.length;
+                  const unreadCount = controller.unreadNudgeCount;
+                  const launchCards = [
+                    {
+                      title: "Morning Brief",
+                      desc: "Tape, portfolio pulse, Briefcase alerts & open tasks",
+                      icon: Sun,
+                      accent: "text-amber-300",
+                      border: "hover:border-amber-400/45",
+                      onClick: () =>
+                        void handleSendChat(
+                          "Give me my Morning Brief: market tape, Alpha portfolio status, top Briefcase escalations, and open tasks."
+                        ),
+                    },
+                    {
+                      title: "Alpha Book & Antechamber",
+                      desc: "Check stops, trim watches & near-entry setups",
+                      icon: Compass,
+                      accent: "text-emerald-300",
+                      border: "hover:border-emerald-400/45",
+                      onClick: () =>
+                        void handleSendChat(
+                          "Check my Alpha portfolio for near-stop or trim risks and list any Antechamber names near buy zone."
+                        ),
+                    },
+                    {
+                      title: "Briefcase Escalations",
+                      desc: "Top theater shifts, odds movers & watch hits",
+                      icon: ShieldAlert,
+                      accent: "text-rose-300",
+                      border: "hover:border-rose-400/45",
+                      onClick: () =>
+                        void handleSendChat(
+                          "Summarize the top Briefcase theater escalations, convergence alerts, and active watch rule matches right now."
+                        ),
+                    },
+                    noonerLatest?.edition
+                      ? {
+                          title: "Play Latest Show",
+                          desc: noonerLatest.edition.headline || "Open Broadcast Shows rundown",
+                          icon: Play,
+                          accent: "text-cyan-300",
+                          border: "hover:border-cyan-400/45",
+                          onClick: () => {
+                            setActiveTab("nooner");
+                            setNoonerAutoPlayNonce((n) => n + 1);
+                          },
+                        }
+                      : {
+                          title: "Start a Debate",
+                          desc: "Stress-test a stock thesis or geopolitical scenario",
+                          icon: Scale,
+                          accent: "text-rose-300",
+                          border: "hover:border-rose-400/45",
+                          onClick: () => setActiveTab("debate"),
+                        },
+                  ];
+                  return (
+                    <div className="h-full flex flex-col items-center justify-center px-5 py-8">
+                      <div className="w-full max-w-xl space-y-5">
+                        <div className="text-center space-y-1.5">
+                          <h2 className="text-xl font-bold tracking-tight text-slate-100">
+                            {greeting}. What are we working on?
+                          </h2>
+                          <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] text-slate-400">
+                            {controller.openTaskCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setActiveTab("tasks")}
+                                className="px-2 py-0.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20 tabular-nums transition"
+                              >
+                                {controller.openTaskCount} open task{controller.openTaskCount === 1 ? "" : "s"}
+                              </button>
+                            )}
+                            {pendingMemCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setActiveTab("memory")}
+                                className="px-2 py-0.5 rounded-full border border-amber-500/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20 tabular-nums transition"
+                              >
+                                {pendingMemCount} pending memor{pendingMemCount === 1 ? "y" : "ies"}
+                              </button>
+                            )}
+                            {unreadCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setActiveTab("memory")}
+                                className="px-2 py-0.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20 tabular-nums transition"
+                              >
+                                {unreadCount} unread nudge{unreadCount === 1 ? "" : "s"}
+                              </button>
+                            )}
+                            {noonerLatest?.ready_unplayed && (
+                              <button
+                                type="button"
+                                onClick={() => setActiveTab("nooner")}
+                                className="px-2 py-0.5 rounded-full border border-amber-400/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25 transition"
+                              >
+                                Nooner ready
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          {launchCards.map((card) => {
+                            const Icon = card.icon;
+                            return (
+                              <button
+                                key={card.title}
+                                type="button"
+                                disabled={controller.chatLoading}
+                                onClick={card.onClick}
+                                className={`text-left rounded-xl border border-slate-800/90 bg-[#091122]/85 hover:bg-slate-900/90 ${card.border} p-3.5 transition space-y-1.5 disabled:opacity-45 group`}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-100">
+                                    <Icon className={`w-3.5 h-3.5 ${card.accent} shrink-0`} />
+                                    {card.title}
+                                  </span>
+                                  <ArrowRight className="w-3.5 h-3.5 text-slate-600 group-hover:text-cyan-300 transition shrink-0" />
+                                </div>
+                                <p className="text-[11px] text-slate-400 leading-snug line-clamp-2">
+                                  {card.desc}
+                                </p>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div className="flex flex-wrap justify-center gap-1.5">
+                          {contextChips.map((chip) => (
+                            <button
+                              key={chip.label}
+                              type="button"
+                              disabled={controller.chatLoading}
+                              onClick={() => void handleSendChat(chip.prompt)}
+                              className="px-2.5 py-1 rounded-full border border-slate-800 bg-slate-950/70 text-slate-400 hover:text-cyan-200 hover:border-cyan-500/35 text-[11px] font-medium transition disabled:opacity-45"
+                              title={chip.prompt}
+                            >
+                              {chip.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()
+              ) : (
+                <div className="h-full flex flex-col items-center justify-end text-center px-4 pb-3">
+                  <div className="flex flex-wrap justify-center gap-1.5 max-w-lg">
+                    {contextChips.map((chip) => (
+                      <button
+                        key={chip.label}
+                        type="button"
+                        disabled={controller.chatLoading}
+                        onClick={() => void handleSendChat(chip.prompt)}
+                        className="px-3 py-1.5 rounded-full border border-cyan-500/35 bg-[#081020]/70 backdrop-blur-md text-cyan-200 text-xs font-medium hover:bg-cyan-500/20 transition disabled:opacity-45"
+                        title={chip.prompt}
+                      >
+                        {chip.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )
+            )}
             {(controller.messages.length > 0 || controller.liveTurns.length > 0) && (
               <>
                 {controller.messages.map((m, mIdx) => {
@@ -1292,15 +2607,17 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
                   return (
                     <div
                       key={m.id}
-                      className={`rounded-xl border ${isStage ? "p-4 space-y-2.5" : "p-3 space-y-2"} ${
-                        m.role === "user" ? `${cls.userBubble} ml-8` : `${cls.aiBubble} mr-4`
+                      className={`rounded-xl border ${isStage ? "p-3 space-y-2 backdrop-blur-md" : "p-3 space-y-2"} ${
+                        m.role === "user"
+                          ? `${cls.userBubble} ml-8 ${isStage ? "bg-[#0a1324]/80" : ""}`
+                          : `${cls.aiBubble} mr-4 ${isStage ? "bg-[#070d1c]/78" : ""}`
                       }`}
                     >
-                      <div className={`leading-relaxed select-text ${isStage ? "text-xl" : "text-[13px]"}`}>
+                      <div className={`leading-relaxed select-text ${isStage ? "text-sm" : "text-[13px]"}`}>
                         {isAssistant ? (
                           <FormattedMarkdown
                             content={m.content}
-                            size={isStage ? "stage" : "drawer"}
+                            size="drawer"
                             isLight={Boolean(theme?.isLight)}
                             onNavigateHash={onNavigateMain}
                           />
@@ -1332,6 +2649,29 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
                       )}
                       {isAssistant && m.content.trim() && (
                         <div className={`flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-slate-800/60 ${isStage ? "text-xs" : "text-[10.5px]"}`}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (controller.speakingMessageId === msgKey && controller.ttsSpeaking) {
+                                controller.stopTts();
+                              } else {
+                                void controller.speakText(m.content, { messageId: msgKey });
+                              }
+                            }}
+                            title="Speak aloud using local Kokoro neural TTS"
+                            className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border transition ${
+                              controller.speakingMessageId === msgKey && controller.ttsSpeaking
+                                ? "border-amber-400/60 bg-amber-500/20 text-amber-200"
+                                : `${cls.badge} ${cls.textSecondary} hover:border-amber-400/50 hover:text-amber-200`
+                            }`}
+                          >
+                            {controller.speakingMessageId === msgKey && controller.ttsSpeaking ? (
+                              <Square className="w-3 h-3 fill-current" />
+                            ) : (
+                              <Volume2 className="w-3.5 h-3.5 text-amber-400" />
+                            )}
+                            {controller.speakingMessageId === msgKey && controller.ttsSpeaking ? "Stop" : "Speak"}
+                          </button>
                           <button
                             type="button"
                             onClick={() => void handleCopyText(msgKey, m.content)}
@@ -1504,7 +2844,9 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
                       <div
                         key={t.id}
                         className={`rounded-lg border px-3 py-2 ${
-                          t.role === "user" ? `${cls.userBubble} ml-8` : `${cls.aiBubble} mr-4`
+                          t.role === "user"
+                            ? `${cls.userBubble} ml-8 ${isStage ? "bg-[#0a1324]/80 backdrop-blur-md" : ""}`
+                            : `${cls.aiBubble} mr-4 ${isStage ? "bg-[#070d1c]/78 backdrop-blur-md" : ""}`
                         } ${isStage ? "text-lg" : "text-xs"}`}
                       >
                         <span className="font-bold mr-1.5">{t.role === "user" ? "You:" : "Metis:"}</span>
@@ -1522,7 +2864,7 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
             )}
 
             {controller.chatLoading && (
-              <div className={`rounded-xl border ${cls.border} ${cls.sub} ${isStage ? "p-4 space-y-2.5" : "p-3 space-y-2"} mr-4`}>
+              <div className={`rounded-xl border ${cls.border} ${isStage ? "bg-[#070d1c]/78 backdrop-blur-md p-4 space-y-2.5" : `${cls.sub} p-3 space-y-2`} mr-4`}>
                 <div className={`${isStage ? "text-base" : "text-xs"} ${cls.accentText} flex items-center gap-2 font-semibold`}>
                   <Loader2 className={`${isStage ? "w-5 h-5" : "w-3.5 h-3.5"} animate-spin shrink-0`} />
                   <span>{controller.streamStatus || "Metis is thinking..."}</span>
@@ -1546,10 +2888,10 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
                   </div>
                 )}
                 {controller.streamText && (
-                  <div className={`leading-relaxed select-text ${isStage ? "text-xl" : "text-[13px]"} ${cls.textSecondary}`}>
+                  <div className={`leading-relaxed select-text ${isStage ? "text-sm" : "text-[13px]"} ${cls.textSecondary}`}>
                     <FormattedMarkdown
                       content={controller.streamText}
-                      size={isStage ? "stage" : "drawer"}
+                      size="drawer"
                       isLight={Boolean(theme?.isLight)}
                       onNavigateHash={onNavigateMain}
                     />
@@ -1597,136 +2939,147 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
             </div>
           )}
 
-          {/* App-Aware Context Strip + Saved Phrases */}
-          <div className="relative shrink-0 flex items-center gap-1.5 overflow-x-auto pb-0.5">
-            <MetisPhrasesPopover
-              open={phrasesOpen}
-              onClose={() => setPhrasesOpen(false)}
-              controller={controller}
-              onSelectPhrase={(prompt) => void handleSendChat(prompt)}
-              activeApp={String(controller.activeContext?.active_app || "")}
-            />
-            <button
-              type="button"
-              onClick={() => setPhrasesOpen((v) => !v)}
-              title="Open Saved Canned Phrases (add, edit, or 1-click send)"
-              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border shrink-0 text-[11px] font-semibold transition ${
-                phrasesOpen
-                  ? "border-amber-400/70 bg-amber-500/20 text-amber-200"
-                  : "border-slate-700 bg-slate-900/90 text-amber-300 hover:border-amber-500/50"
-              }`}
-            >
-              <Zap className="w-3 h-3" />
-              Phrases
-            </button>
-            {contextChips.map((chip) => (
-              <button
-                key={chip.label}
-                type="button"
-                disabled={controller.chatLoading}
-                onClick={() => void handleSendChat(chip.prompt)}
-                className="px-2 py-0.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 text-cyan-200 text-[11px] font-medium whitespace-nowrap shrink-0 hover:bg-cyan-500/20 transition disabled:opacity-45"
-                title={chip.prompt}
-              >
-                {chip.label}
-              </button>
-            ))}
-          </div>
-
-          {(() => {
-            const liveWebAllowed = cfg?.web_search_enabled !== false;
-            return (
-              <div className={`shrink-0 flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t ${cls.divider}`}>
-                <div className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-950/70 p-0.5">
+          {/* Composer: Ultra-Minimal single-row (Stage) vs Full strip (Drawer) */}
+          {!isStage ? (
+            <>
+              {/* App-Aware Context Strip + Saved Phrases */}
+              <div className="relative shrink-0 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                <MetisPhrasesPopover
+                  open={phrasesOpen}
+                  onClose={() => setPhrasesOpen(false)}
+                  controller={controller}
+                  onSelectPhrase={(prompt) => void handleSendChat(prompt)}
+                  activeApp={String(controller.activeContext?.active_app || "")}
+                />
+                <button
+                  type="button"
+                  onClick={() => setPhrasesOpen((v) => !v)}
+                  title="Open Saved Canned Phrases (add, edit, or 1-click send)"
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border shrink-0 text-[11px] font-semibold transition ${
+                    phrasesOpen
+                      ? "border-amber-400/70 bg-amber-500/20 text-amber-200"
+                      : "border-slate-700 bg-slate-900/90 text-amber-300 hover:border-amber-500/50"
+                  }`}
+                >
+                  <Zap className="w-3 h-3" />
+                  Phrases
+                </button>
+                {contextChips.map((chip) => (
                   <button
+                    key={chip.label}
                     type="button"
-                    onClick={() => controller.setSpeedMode("fast")}
                     disabled={controller.chatLoading}
-                    title="Fast mode: dynamic tool pruning, cached data first, low thinking budget, and live streaming"
-                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold transition ${
-                      isStage ? "text-xs" : "text-[10.5px]"
-                    } ${
-                      controller.speedMode === "fast"
-                        ? "bg-amber-500/20 border border-amber-500/45 text-amber-200"
-                        : `${cls.textMuted} border border-transparent hover:text-slate-200`
-                    }`}
+                    onClick={() => void handleSendChat(chip.prompt)}
+                    className="px-2 py-0.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 text-cyan-200 text-[11px] font-medium whitespace-nowrap shrink-0 hover:bg-cyan-500/20 transition disabled:opacity-45"
+                    title={chip.prompt}
                   >
-                    <Zap className="w-3 h-3" />
-                    Fast
+                    {chip.label}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => controller.setSpeedMode("web")}
-                    disabled={controller.chatLoading || !liveWebAllowed}
-                    title={
-                      liveWebAllowed
-                        ? "Fast Web: skips tool routing, runs live web search directly, and streams a cited answer"
-                        : "Live web search is turned off — enable it in Comms"
-                    }
-                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold transition disabled:opacity-45 disabled:cursor-not-allowed ${
-                      isStage ? "text-xs" : "text-[10.5px]"
-                    } ${
-                      controller.speedMode === "web"
-                        ? "bg-cyan-500/20 border border-cyan-500/45 text-cyan-200"
-                        : `${cls.textMuted} border border-transparent hover:text-slate-200`
-                    }`}
-                  >
-                    <Globe className="w-3 h-3" />
-                    Fast Web
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => controller.setSpeedMode("deep")}
-                    disabled={controller.chatLoading}
-                    title="Deep mode: exposes all Metis tools, live catalyst/extended quotes, and full reasoning budget"
-                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold transition ${
-                      isStage ? "text-xs" : "text-[10.5px]"
-                    } ${
-                      controller.speedMode === "deep"
-                        ? "bg-violet-500/20 border border-violet-500/45 text-violet-200"
-                        : `${cls.textMuted} border border-transparent hover:text-slate-200`
-                    }`}
-                  >
-                    <Sparkles className="w-3 h-3" />
-                    Deep
-                  </button>
-                </div>
-
-                <div className="inline-flex items-center gap-0.5 rounded-lg border border-slate-800 bg-slate-950/70 p-0.5" title="Reply length style">
-                  <button
-                    type="button"
-                    onClick={() => controller.setReplyStyle("crisp")}
-                    className={`px-2 py-0.5 rounded-md text-[10.5px] font-semibold transition ${
-                      controller.replyStyle === "crisp"
-                        ? "bg-emerald-500/20 border border-emerald-500/45 text-emerald-200"
-                        : `${cls.textMuted} border border-transparent hover:text-slate-200`
-                    }`}
-                  >
-                    Crisp
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => controller.setReplyStyle("detailed")}
-                    className={`px-2 py-0.5 rounded-md text-[10.5px] font-semibold transition ${
-                      controller.replyStyle === "detailed"
-                        ? "bg-violet-500/20 border border-violet-500/45 text-violet-200"
-                        : `${cls.textMuted} border border-transparent hover:text-slate-200`
-                    }`}
-                  >
-                    Detailed
-                  </button>
-                </div>
+                ))}
               </div>
-            );
-          })()}
+
+              {(() => {
+                const liveWebAllowed = cfg?.web_search_enabled !== false;
+                return (
+                  <div className={`shrink-0 flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t ${cls.divider}`}>
+                    <div className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-950/70 p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => controller.setSpeedMode("fast")}
+                        disabled={controller.chatLoading}
+                        title="Fast mode: dynamic tool pruning, cached data first, low thinking budget, and live streaming"
+                        className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold transition text-[10.5px] ${
+                          controller.speedMode === "fast"
+                            ? "bg-amber-500/20 border border-amber-500/45 text-amber-200"
+                            : `${cls.textMuted} border border-transparent hover:text-slate-200`
+                        }`}
+                      >
+                        <Zap className="w-3 h-3" />
+                        Fast
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => controller.setSpeedMode("web")}
+                        disabled={controller.chatLoading || !liveWebAllowed}
+                        title={
+                          liveWebAllowed
+                            ? "Fast Web: skips tool routing, runs live web search directly, and streams a cited answer"
+                            : "Live web search is turned off — enable it in Comms"
+                        }
+                        className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold transition disabled:opacity-45 disabled:cursor-not-allowed text-[10.5px] ${
+                          controller.speedMode === "web"
+                            ? "bg-cyan-500/20 border border-cyan-500/45 text-cyan-200"
+                            : `${cls.textMuted} border border-transparent hover:text-slate-200`
+                        }`}
+                      >
+                        <Globe className="w-3 h-3" />
+                        Fast Web
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => controller.setSpeedMode("deep")}
+                        disabled={controller.chatLoading}
+                        title="Deep mode: exposes all Metis tools, live catalyst/extended quotes, and full reasoning budget"
+                        className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold transition text-[10.5px] ${
+                          controller.speedMode === "deep"
+                            ? "bg-violet-500/20 border border-violet-500/45 text-violet-200"
+                            : `${cls.textMuted} border border-transparent hover:text-slate-200`
+                        }`}
+                      >
+                        <Sparkles className="w-3 h-3" />
+                        Deep
+                      </button>
+                    </div>
+
+                    <div className="inline-flex items-center gap-0.5 rounded-lg border border-slate-800 bg-slate-950/70 p-0.5" title="Reply length style">
+                      <button
+                        type="button"
+                        onClick={() => controller.setReplyStyle("crisp")}
+                        className={`px-2 py-0.5 rounded-md text-[10.5px] font-semibold transition ${
+                          controller.replyStyle === "crisp"
+                            ? "bg-emerald-500/20 border border-emerald-500/45 text-emerald-200"
+                            : `${cls.textMuted} border border-transparent hover:text-slate-200`
+                        }`}
+                      >
+                        Crisp
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => controller.setReplyStyle("detailed")}
+                        className={`px-2 py-0.5 rounded-md text-[10.5px] font-semibold transition ${
+                          controller.replyStyle === "detailed"
+                            ? "bg-violet-500/20 border border-violet-500/45 text-violet-200"
+                            : `${cls.textMuted} border border-transparent hover:text-slate-200`
+                        }`}
+                      >
+                        Detailed
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+            </>
+          ) : null}
 
           <form
             onSubmit={(e) => {
               e.preventDefault();
               void handleSendChat();
             }}
-            className="relative shrink-0 flex items-end gap-1.5 pt-1"
+            className={`relative shrink-0 flex items-end gap-1.5 ${
+              isStage ? `rounded-xl border ${cls.border} bg-[#070d1c]/80 backdrop-blur-md p-1.5` : "pt-1"
+            }`}
           >
+            {isStage && (
+              <MetisPhrasesPopover
+                open={phrasesOpen}
+                onClose={() => setPhrasesOpen(false)}
+                controller={controller}
+                onSelectPhrase={(prompt) => void handleSendChat(prompt)}
+                activeApp={String(controller.activeContext?.active_app || "")}
+              />
+            )}
+
             {slashMatches.length > 0 && (
               <div className="absolute bottom-full left-0 right-0 mb-1.5 z-30 rounded-xl border border-slate-700 bg-[#0d1424] shadow-2xl p-2 space-y-1">
                 <div className="px-1.5 text-[10px] font-bold uppercase tracking-wider text-cyan-300 flex items-center gap-1">
@@ -1757,9 +3110,146 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
                 ))}
               </div>
             )}
+
+            {isStage && (
+              <div ref={composerToolsRef} className="relative shrink-0 flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setComposerToolsOpen((v) => !v)}
+                  title="Tools: Mode (Fast/Web/Deep), Style, Phrases & Voice Memo"
+                  className={`p-2 rounded-lg border transition ${
+                    composerToolsOpen ? cls.accentSoft : `${cls.badge} ${cls.textSecondary} hover:text-white`
+                  }`}
+                >
+                  <Plus className={`w-4 h-4 transition-transform ${composerToolsOpen ? "rotate-45" : ""}`} />
+                </button>
+                {controller.speedMode !== "fast" && (
+                  <button
+                    type="button"
+                    onClick={() => setComposerToolsOpen(true)}
+                    title={`Active mode: ${controller.speedMode}. Click to change.`}
+                    className={`px-1.5 py-0.5 rounded-md border text-[10px] font-bold uppercase ${
+                      controller.speedMode === "web"
+                        ? "bg-cyan-500/20 border-cyan-500/45 text-cyan-200"
+                        : "bg-violet-500/20 border-violet-500/45 text-violet-200"
+                    }`}
+                  >
+                    {controller.speedMode === "web" ? "Web" : "Deep"}
+                  </button>
+                )}
+                {composerToolsOpen && (() => {
+                  const liveWebAllowed = cfg?.web_search_enabled !== false;
+                  return (
+                    <div className={`absolute bottom-full left-0 mb-2 z-40 w-64 rounded-xl border ${cls.border} bg-[#0b1220] shadow-2xl p-2.5 space-y-2.5 text-xs`}>
+                      <div className="space-y-1">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Mode</div>
+                        <div className="grid grid-cols-3 gap-1">
+                          <button
+                            type="button"
+                            onClick={() => controller.setSpeedMode("fast")}
+                            className={`inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 font-semibold border transition ${
+                              controller.speedMode === "fast"
+                                ? "bg-amber-500/20 border-amber-500/45 text-amber-200"
+                                : "border-slate-800 bg-slate-900/70 text-slate-300 hover:text-white"
+                            }`}
+                          >
+                            <Zap className="w-3 h-3" /> Fast
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!liveWebAllowed}
+                            onClick={() => controller.setSpeedMode("web")}
+                            className={`inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 font-semibold border transition disabled:opacity-40 ${
+                              controller.speedMode === "web"
+                                ? "bg-cyan-500/20 border-cyan-500/45 text-cyan-200"
+                                : "border-slate-800 bg-slate-900/70 text-slate-300 hover:text-white"
+                            }`}
+                          >
+                            <Globe className="w-3 h-3" /> Web
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => controller.setSpeedMode("deep")}
+                            className={`inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 font-semibold border transition ${
+                              controller.speedMode === "deep"
+                                ? "bg-violet-500/20 border-violet-500/45 text-violet-200"
+                                : "border-slate-800 bg-slate-900/70 text-slate-300 hover:text-white"
+                            }`}
+                          >
+                            <Sparkles className="w-3 h-3" /> Deep
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Reply Style</div>
+                        <div className="grid grid-cols-2 gap-1">
+                          <button
+                            type="button"
+                            onClick={() => controller.setReplyStyle("crisp")}
+                            className={`rounded-lg px-2 py-1.5 font-semibold border transition ${
+                              controller.replyStyle === "crisp"
+                                ? "bg-emerald-500/20 border-emerald-500/45 text-emerald-200"
+                                : "border-slate-800 bg-slate-900/70 text-slate-300 hover:text-white"
+                            }`}
+                          >
+                            Crisp
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => controller.setReplyStyle("detailed")}
+                            className={`rounded-lg px-2 py-1.5 font-semibold border transition ${
+                              controller.replyStyle === "detailed"
+                                ? "bg-violet-500/20 border-violet-500/45 text-violet-200"
+                                : "border-slate-800 bg-slate-900/70 text-slate-300 hover:text-white"
+                            }`}
+                          >
+                            Detailed
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="pt-1.5 border-t border-slate-800 space-y-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setComposerToolsOpen(false);
+                            setPhrasesOpen(true);
+                          }}
+                          className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-amber-200 hover:bg-slate-800/80 transition font-medium"
+                        >
+                          <Zap className="w-3.5 h-3.5 text-amber-400" />
+                          Saved Phrases
+                        </button>
+                        <button
+                          type="button"
+                          disabled={controller.chatLoading || controller.localAudioState === "processing"}
+                          onClick={() => {
+                            setComposerToolsOpen(false);
+                            void controller.toggleLocalAudio("memo").then((res) => {
+                              if (res?.mode === "memo" && res.memory) {
+                                setStatusNotice({
+                                  ok: true,
+                                  text: `Saved offline voice memo (${res.audio_model}): "${res.memory.title}"`,
+                                });
+                              }
+                            });
+                          }}
+                          className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-slate-200 hover:bg-slate-800/80 transition font-medium disabled:opacity-40"
+                        >
+                          <BookmarkPlus className="w-3.5 h-3.5 text-amber-400" />
+                          {controller.localAudioState === "recording_memo" ? "Stop Voice Memo" : "Record Voice Memo"}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
+
             <textarea
               ref={chatTextareaRef}
-              rows={2}
+              rows={isStage ? 1 : 2}
               value={chatInput}
               onChange={(e) => setChatInput(e.target.value)}
               onKeyDown={(e) => {
@@ -1793,63 +3283,100 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
                     ? "Search the live web with Metis... (Enter to send)"
                     : "Ask Metis or type /todo, /remind, /timer, /pad, /go..."
               }
-              className={`flex-1 min-w-0 resize-none rounded-xl border p-2.5 focus:outline-none select-text ${
-                isStage ? "text-lg" : "text-xs"
-              } ${cls.input}`}
+              className={
+                isStage
+                  ? `flex-1 min-w-0 resize-none bg-transparent border-0 px-2 py-1.5 text-sm leading-5 focus:outline-none select-text overflow-y-auto ${cls.textPrimary} placeholder:text-slate-500`
+                  : `flex-1 min-w-0 resize-none rounded-xl border p-2.5 focus:outline-none select-text text-xs ${cls.input}`
+              }
+              style={isStage ? { maxHeight: "104px" } : undefined}
             />
             <button
               type="button"
               disabled={controller.chatLoading || controller.localAudioState === "processing"}
               onClick={() => void controller.toggleLocalAudio("chat")}
               title="Offline voice message via Local Gemma 4 E4B Audio (100% local)"
-              className={`p-3 rounded-xl border disabled:opacity-45 font-bold shrink-0 transition ${
+              className={`${isStage ? "p-2 rounded-lg" : "p-3 rounded-xl"} border disabled:opacity-45 font-bold shrink-0 transition ${
                 controller.localAudioState === "recording_chat"
                   ? "bg-rose-500 border-rose-400 text-slate-950 animate-pulse"
                   : `${cls.badge} ${cls.textSecondary} hover:border-cyan-400/60 hover:text-cyan-200`
               }`}
             >
               {controller.localAudioState === "recording_chat" ? (
-                <Square className={isStage ? "w-5 h-5" : "w-4 h-4"} />
+                <Square className="w-4 h-4" />
               ) : (
-                <Mic className={isStage ? "w-5 h-5" : "w-4 h-4"} />
+                <Mic className="w-4 h-4" />
               )}
             </button>
-            <button
-              type="button"
-              disabled={controller.chatLoading || controller.localAudioState === "processing"}
-              onClick={() => {
-                void controller.toggleLocalAudio("memo").then((res) => {
-                  if (res?.mode === "memo" && res.memory) {
-                    setStatusNotice({
-                      ok: true,
-                      text: `Saved offline voice memo (${res.audio_model}): "${res.memory.title}"`,
-                    });
-                  }
-                });
-              }}
-              title="Record private offline Voice Memo into Metis Memory (Gemma 4 E4B)"
-              className={`p-3 rounded-xl border disabled:opacity-45 font-bold shrink-0 transition ${
-                controller.localAudioState === "recording_memo"
-                  ? "bg-amber-400 border-amber-300 text-slate-950 animate-pulse"
-                  : `${cls.badge} ${cls.textSecondary} hover:border-amber-400/60 hover:text-amber-200`
-              }`}
-            >
-              {controller.localAudioState === "recording_memo" ? (
-                <Square className={isStage ? "w-5 h-5" : "w-4 h-4"} />
-              ) : (
-                <BookmarkPlus className={isStage ? "w-5 h-5" : "w-4 h-4"} />
-              )}
-            </button>
+            {!isStage && (
+              <button
+                type="button"
+                disabled={controller.chatLoading || controller.localAudioState === "processing"}
+                onClick={() => {
+                  void controller.toggleLocalAudio("memo").then((res) => {
+                    if (res?.mode === "memo" && res.memory) {
+                      setStatusNotice({
+                        ok: true,
+                        text: `Saved offline voice memo (${res.audio_model}): "${res.memory.title}"`,
+                      });
+                    }
+                  });
+                }}
+                title="Record private offline Voice Memo into Metis Memory (Gemma 4 E4B)"
+                className={`p-3 rounded-xl border disabled:opacity-45 font-bold shrink-0 transition ${
+                  controller.localAudioState === "recording_memo"
+                    ? "bg-amber-400 border-amber-300 text-slate-950 animate-pulse"
+                    : `${cls.badge} ${cls.textSecondary} hover:border-amber-400/60 hover:text-amber-200`
+                }`}
+              >
+                {controller.localAudioState === "recording_memo" ? (
+                  <Square className="w-4 h-4" />
+                ) : (
+                  <BookmarkPlus className="w-4 h-4" />
+                )}
+              </button>
+            )}
             <button
               type="submit"
               disabled={controller.chatLoading || !chatInput.trim()}
-              className={`p-3 rounded-xl disabled:opacity-45 font-bold shrink-0 transition ${cls.accentBtn}`}
+              className={`${isStage ? "p-2 rounded-lg" : "p-3 rounded-xl"} disabled:opacity-45 font-bold shrink-0 transition ${cls.accentBtn}`}
               title="Send message"
             >
-              <Send className={isStage ? "w-5 h-5" : "w-4 h-4"} />
+              <Send className="w-4 h-4" />
             </button>
           </form>
         </div>
+      )}
+
+      {/* BROADCAST STUDIO DECK (Nooner, Nightcap, Sunday Roundtable, Collector's Spin) */}
+      {activeTab === "nooner" && (
+        <MetisNoonerDeck
+          controller={controller}
+          latest={noonerLatest}
+          onUpdateLatest={setNoonerLatest}
+          onBackToChat={() => setActiveTab("chat")}
+          onAskAboutChapter={(prompt) => {
+            setActiveTab("chat");
+            void handleSendChat(prompt);
+          }}
+          onNavigateMain={onNavigateMain}
+          autoPlayNonce={noonerAutoPlayNonce}
+          isStage={isStage}
+          initialShowId={requestedShow?.showId ?? null}
+          showSeq={requestedShow?.seq ?? 0}
+          onActiveBroadcastChange={onBroadcastEditionChange}
+        />
+      )}
+
+      {/* TWO-VOICE DEBATE DESK */}
+      {activeTab === "debate" && (
+        <MetisDebateDeck
+          controller={controller}
+          onBackToChat={() => setActiveTab("chat")}
+          onStageStateChange={onDebateStageChange}
+          externalAvatarStage={externalAvatarStage}
+          isStage={isStage}
+          prefill={debatePrefill}
+        />
       )}
 
       {/* TAB 2: TASKS & REMINDERS */}
@@ -2211,26 +3738,141 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
             )}
           </div>
 
+          {/* Auto-Memory Pending Review Inbox */}
+          {(controller.pendingMemories || []).length > 0 && (
+            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className={`${isStage ? "text-sm" : "text-xs"} font-bold text-amber-200 flex items-center gap-1.5`}>
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Metis Learned ({controller.pendingMemories.length}) — Review Needed
+                </div>
+                <span className="text-[10px] text-amber-300/80">High-stakes rules &amp; decisions</span>
+              </div>
+              <div className="space-y-1.5">
+                {controller.pendingMemories.map((pm) => (
+                  <div
+                    key={pm.id}
+                    className="rounded-lg border border-amber-500/30 bg-slate-950/75 px-3 py-2 text-xs flex flex-col gap-1.5"
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 text-[10px] font-semibold">
+                        {pm.category}
+                      </span>
+                      <span className="font-semibold text-slate-100">{pm.title}</span>
+                      {pm.review_at && (
+                        <span className="text-[10px] font-mono text-cyan-300">review {pm.review_at}</span>
+                      )}
+                      {pm.contradicts_id ? (
+                        <span className="text-[10px] text-rose-300">updates #{pm.contradicts_id}</span>
+                      ) : null}
+                    </div>
+                    <p className="text-slate-300 text-[11px]">{pm.content}</p>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void controller.approvePendingMemory(pm.id)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/45 text-emerald-200 text-[10.5px] font-semibold hover:bg-emerald-500/30"
+                      >
+                        <Check className="w-3 h-3" />
+                        Approve
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void controller.dismissPendingMemory(pm.id)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 text-[10.5px] hover:text-rose-300"
+                      >
+                        <X className="w-3 h-3" />
+                        Forget
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Decision Journal Due Check-Ins */}
+          {(controller.dueDecisions || []).length > 0 && (
+            <div className="rounded-xl border border-cyan-500/35 bg-cyan-500/10 p-3.5 space-y-2">
+              <div className={`${isStage ? "text-sm" : "text-xs"} font-bold text-cyan-200`}>
+                Decision Check-Ins Due ({controller.dueDecisions.length})
+              </div>
+              <div className="space-y-1.5">
+                {controller.dueDecisions.map((d) => (
+                  <div
+                    key={d.id}
+                    className="flex items-start justify-between gap-2 rounded-lg border border-cyan-500/25 bg-slate-950/70 px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-slate-100">
+                        {d.title}{" "}
+                        <span className="font-mono text-[10px] text-cyan-300">due {d.review_at}</span>
+                      </div>
+                      <p className="text-[11px] text-slate-300 mt-0.5">{d.content}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void controller.markDecisionReviewed(d.id)}
+                      className="shrink-0 px-2 py-1 rounded bg-cyan-500/20 border border-cyan-500/45 text-cyan-200 text-[10.5px] font-semibold hover:bg-cyan-500/30"
+                    >
+                      Mark Reviewed
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Long-Term Mentor Memory */}
           <div className={`rounded-xl border ${cls.border} ${cls.sub} p-3.5 space-y-2.5`}>
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className={`${isStage ? "text-base" : "text-xs"} font-bold text-slate-100 flex items-center gap-1.5`}>
                 <BookmarkPlus className={`${isStage ? "w-4 h-4" : "w-3.5 h-3.5"} text-violet-400`} />
                 Mentor Long-Term Memory ({controller.memories.length})
               </div>
-              {editingMemId !== null && (
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  disabled={consolidatingMem}
                   onClick={() => {
-                    setEditingMemId(null);
-                    setMemTitle("");
-                    setMemContent("");
+                    setConsolidatingMem(true);
+                    setStatusNotice(null);
+                    void controller
+                      .consolidateMemories(false)
+                      .then((r) => {
+                        setStatusNotice({
+                          ok: Boolean(r.ok),
+                          text: r.summary || `Auto-memory: ${r.auto_saved} saved, ${r.staged} staged.`,
+                        });
+                      })
+                      .catch((err) => {
+                        setStatusNotice({
+                          ok: false,
+                          text: err instanceof Error ? err.message : "Consolidation failed.",
+                        });
+                      })
+                      .finally(() => setConsolidatingMem(false));
                   }}
-                  className={`${isStage ? "text-xs" : "text-[11px]"} text-slate-400 hover:text-slate-200`}
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border border-cyan-500/40 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20 disabled:opacity-45 ${isStage ? "text-xs" : "text-[10.5px]"} font-semibold`}
+                  title="Extract durable memories from recent chats via local Gemma 4"
                 >
-                  Cancel Edit
+                  {consolidatingMem ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
+                  Consolidate Now
                 </button>
-              )}
+                {editingMemId !== null && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingMemId(null);
+                      setMemTitle("");
+                      setMemContent("");
+                    }}
+                    className={`${isStage ? "text-xs" : "text-[11px]"} text-slate-400 hover:text-slate-200`}
+                  >
+                    Cancel Edit
+                  </button>
+                )}
+              </div>
             </div>
             <form onSubmit={handleSaveMemory} className={`grid grid-cols-1 sm:grid-cols-3 gap-2 ${isStage ? "text-sm" : "text-xs"}`}>
               <select
@@ -2280,6 +3922,24 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
                       <span className={`px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-500/35 text-violet-200 ${isStage ? "text-xs" : "text-[10px]"} font-semibold`}>
                         {m.category}
                       </span>
+                      {m.source === "auto" && (
+                        <span className="px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/30 text-cyan-200 text-[9.5px] font-semibold">
+                          Auto
+                        </span>
+                      )}
+                      {m.entity_tags &&
+                        m.entity_tags
+                          .split(",")
+                          .filter(Boolean)
+                          .slice(0, 3)
+                          .map((tg) => (
+                            <span
+                              key={tg}
+                              className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-[9.5px]"
+                            >
+                              {tg}
+                            </span>
+                          ))}
                       <span className={`font-semibold text-slate-100 truncate ${isStage ? "text-base" : "text-xs"}`}>{m.title}</span>
                     </div>
                     <div className={`${isStage ? "text-sm" : "text-xs"} text-slate-300 mt-1`}>
@@ -2336,7 +3996,7 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <label className="space-y-1">
-                <span className="text-[11px] text-slate-400 block">Voice</span>
+                <span className="text-[11px] text-slate-400 block">Gemini Live Voice (Cloud)</span>
                 <select
                   value={voiceVal}
                   onChange={(e) => setVoiceVal(e.target.value)}
@@ -2385,7 +4045,7 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
                 </label>
               </div>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
               <label className="space-y-1">
                 <span className="text-[11px] text-slate-400 block">Morning Brief Hour (ET)</span>
                 <input
@@ -2394,6 +4054,17 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
                   max={23}
                   value={morningHour}
                   onChange={(e) => setMorningHour(Math.max(0, Math.min(23, Number(e.target.value))))}
+                  className={`w-full px-2 py-1.5 rounded-lg border ${cls.input}`}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[11px] text-slate-400 block">Nooner Hour (ET)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={23}
+                  value={noonerHour}
+                  onChange={(e) => setNoonerHour(Math.max(0, Math.min(23, Number(e.target.value))))}
                   className={`w-full px-2 py-1.5 rounded-lg border ${cls.input}`}
                 />
               </label>
@@ -2415,9 +4086,22 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
                   onChange={(e) => setTgFilter(e.target.value)}
                   className={`w-full px-2 py-1.5 rounded-lg border ${cls.input}`}
                 >
-                  <option value="all">All Nudges (Bundled)</option>
+                  <option value="streamlined">Streamlined · 9am/5pm Digests + Urgent Only (Recommended)</option>
                   <option value="high_and_briefs">Briefings &amp; High Priority</option>
+                  <option value="all">All Nudges (Bundled)</option>
                   <option value="off">Muted on Telegram</option>
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="text-[11px] text-slate-400 block">Overnight Flash Escalations</span>
+                <select
+                  value={quietFlashMode}
+                  onChange={(e) => setQuietFlashMode(e.target.value as "silent" | "audible" | "block")}
+                  className={`w-full px-2 py-1.5 rounded-lg border ${cls.input}`}
+                >
+                  <option value="silent">Silent Push Overnight (Recommended)</option>
+                  <option value="audible">Audible Break-Glass</option>
+                  <option value="block">Block During Quiet Hours</option>
                 </select>
               </label>
             </div>
@@ -2428,6 +4112,8 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
                 { label: "Spoken Desk alerts", val: spokenAlerts, set: setSpokenAlerts, show: !IS_STANDALONE_APP },
                 { label: "Enforce Quiet Hours", val: quietEnabled, set: setQuietEnabled, show: true },
                 { label: "Morning brief nudge", val: proMorning, set: setProMorning, show: true },
+                { label: "Daily Nooner broadcast", val: proNooner, set: setProNooner, show: true },
+                { label: "Nooner Telegram voice note", val: noonerTgVoice, set: setNoonerTgVoice, show: true },
                 {
                   label: IS_STANDALONE_BRIEFCASE ? "Evening Day Wrap" : "After-close Day Wrap",
                   val: proCloseWrap,
@@ -2439,6 +4125,8 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
                 { label: "Live team game alerts", val: proSports, set: setProSports, show: !IS_STANDALONE_APP },
                 { label: "Email morning digest", val: proEmailDigest, set: setProEmailDigest, show: true },
                 { label: "Allow live web search", val: webSearchEnabled, set: setWebSearchEnabled, show: true },
+                { label: "Auto-speak replies (Kokoro)", val: ttsAutoSpeak, set: setTtsAutoSpeak, show: true },
+                { label: "Auto-Memory consolidation", val: autoMemoryEnabled, set: setAutoMemoryEnabled, show: true },
               ]
                 .filter((item) => item.show)
                 .map((item) => (
@@ -2452,6 +4140,81 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
                   {item.label}
                 </label>
               ))}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-800/70">
+              <label className="space-y-1">
+                <span className="text-[11px] text-slate-400 block">Local Neural Voice (Kokoro CPU)</span>
+                <select
+                  value={ttsVoice}
+                  onChange={(e) => setTtsVoice(e.target.value)}
+                  className={`w-full px-2 py-1.5 rounded-lg border ${cls.input}`}
+                >
+                  {(controller.ttsStatus?.voices?.length
+                    ? controller.ttsStatus.voices
+                    : [
+                        { id: "blend_transatlantic", label: "Transatlantic Scholar · Heart + Emma (Blend)" },
+                        { id: "blend_poised_bright", label: "Poised & Bright · Aoede + Bella (Blend)" },
+                        { id: "blend_soft_observatory", label: "Soft Observatory · Sarah + Nicole (Blend)" },
+                        { id: "af_heart", label: "Heart · Warm & Natural" },
+                        { id: "af_aoede", label: "Aoede · Smooth & Poised" },
+                        { id: "af_bella", label: "Bella · Bright Conversational" },
+                        { id: "af_nova", label: "Nova · Calm Analytical" },
+                        { id: "bf_emma", label: "Emma · Crisp British Scholar" },
+                        { id: "bm_george", label: "George · Classic British" },
+                        { id: "am_michael", label: "Michael · Steady American" },
+                      ]
+                  ).map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="text-[11px] text-slate-400 flex items-center justify-between">
+                  <span>Voice Speed</span>
+                  <span className="text-amber-300 font-mono">{ttsSpeed.toFixed(2)}×</span>
+                </span>
+                <div className="flex items-center h-[34px]">
+                  <input
+                    type="range"
+                    min={0.8}
+                    max={1.2}
+                    step={0.05}
+                    value={ttsSpeed}
+                    onChange={(e) => setTtsSpeed(parseFloat(e.target.value))}
+                    className="w-full accent-amber-400 cursor-pointer"
+                  />
+                </div>
+              </label>
+              <label className="space-y-1">
+                <span className="text-[11px] text-slate-400 block">Presence Style</span>
+                <select
+                  value={avatarMode}
+                  onChange={(e) => setAvatarMode(e.target.value)}
+                  className={`w-full px-2 py-1.5 rounded-lg border ${cls.input}`}
+                >
+                  <option value="3d">3D Observatory Avatar (WebGL / VRM)</option>
+                  <option value="hybrid">Hybrid (3D + Orb)</option>
+                  <option value="portrait">2D Portrait Always Shown</option>
+                  <option value="orb">Astrolabe Orb Only</option>
+                </select>
+              </label>
+              <div className="flex items-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    void controller.speakText(
+                      "Hello! I am Metis, ready across Credenza, Atlas, and CogWorks.",
+                      { voice: ttsVoice, speed: ttsSpeed, messageId: "__preview__" }
+                    )
+                  }
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 text-amber-200 font-semibold hover:bg-amber-500/25"
+                >
+                  <Volume2 className="w-3.5 h-3.5" />
+                  Test Voice
+                </button>
+              </div>
             </div>
           </div>
 
@@ -2738,6 +4501,7 @@ export const MetisWorkspacePanel: React.FC<Props> = ({
           </button>
         </div>
       )}
+      </div>
     </div>
   );
 };

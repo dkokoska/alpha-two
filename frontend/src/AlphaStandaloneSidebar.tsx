@@ -4,7 +4,6 @@ import {
   Bot,
   Briefcase,
   Compass,
-  ExternalLink,
   Flag,
   Gauge,
   GitCompare,
@@ -25,8 +24,6 @@ import {
 } from "lucide-react";
 
 import { AlphaLogo } from "./core/components/AlphaLogo";
-import { CREDENZA_THEMES, type CredenzaThemeId } from "./core/themes";
-import { IS_DEMO_MODE } from "./demo/isDemo";
 
 const SIDEBAR_COLLAPSED_KEY = "alpha_standalone_sidebar_collapsed";
 
@@ -67,8 +64,6 @@ interface Props {
   isSystemActive: boolean;
   alphaLocked?: boolean;
   alphaLockEnabled?: boolean;
-  activeTheme?: CredenzaThemeId;
-  onSelectTheme?: (theme: CredenzaThemeId) => void;
   onLockAlpha?: () => void;
   onNavigateHash: (hash: string) => void;
 }
@@ -78,8 +73,6 @@ export const AlphaStandaloneSidebar: React.FC<Props> = ({
   isSystemActive,
   alphaLocked = false,
   alphaLockEnabled = false,
-  activeTheme,
-  onSelectTheme,
   onLockAlpha,
   onNavigateHash,
 }) => {
@@ -131,9 +124,6 @@ export const AlphaStandaloneSidebar: React.FC<Props> = ({
   };
 
   const liveActive = metisStatus.liveStatus !== "idle";
-  const visibleNavItems = IS_DEMO_MODE
-    ? ALPHA_NAV_ITEMS.filter((item) => item.id !== "stocks_agent")
-    : ALPHA_NAV_ITEMS;
 
   const renderNavContent = (isCompact: boolean) => (
     <div className="flex flex-col h-full">
@@ -151,7 +141,7 @@ export const AlphaStandaloneSidebar: React.FC<Props> = ({
               <div className="text-sm font-extrabold tracking-tight text-slate-100 leading-none flex items-center gap-1.5">
                 Alpha
                 <span className="text-[9px] font-mono font-semibold px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-400/35">
-                  {IS_DEMO_MODE ? "DEMO" : "STANDALONE"}
+                  STANDALONE
                 </span>
               </div>
               <div className="text-[10px] text-slate-400 truncate mt-1">GARP &amp; Technical Terminal</div>
@@ -188,7 +178,7 @@ export const AlphaStandaloneSidebar: React.FC<Props> = ({
 
       {/* Navigation items */}
       <nav className="flex-1 overflow-y-auto px-2 py-2.5 space-y-0.5" aria-label="Alpha navigation">
-        {visibleNavItems.map((item) => {
+        {ALPHA_NAV_ITEMS.map((item) => {
           const isActive =
             !isSystemActive &&
             (activeTab === item.id ||
@@ -222,109 +212,73 @@ export const AlphaStandaloneSidebar: React.FC<Props> = ({
 
       {/* Footer actions */}
       <div className="border-t border-slate-800/80 p-2 space-y-1">
-        {IS_DEMO_MODE ? (
-          <>
-            {!isCompact && onSelectTheme && (
-              <div className="px-2 py-1 space-y-1">
-                <label htmlFor="alpha-demo-theme" className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                  Theme
-                </label>
-                <select
-                  id="alpha-demo-theme"
-                  value={activeTheme || "midnight"}
-                  onChange={(e) => onSelectTheme(e.target.value as CredenzaThemeId)}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200 focus:border-cyan-500/50 focus:outline-none"
-                >
-                  {CREDENZA_THEMES.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-            <a
-              href="https://github.com/dkokoska/alpha-two"
-              target="_blank"
-              rel="noopener noreferrer"
-              title="Self-Host Alpha on GitHub"
-              className={`w-full flex items-center ${isCompact ? "justify-center px-2" : "px-2.5 gap-2.5"} py-2 rounded-lg text-[13px] font-medium text-slate-300 hover:text-cyan-200 hover:bg-slate-800/60 border border-transparent transition`}
-            >
-              <ExternalLink className="w-4 h-4 shrink-0 text-cyan-400" />
-              {!isCompact && <span className="truncate">Self-Host Alpha</span>}
-            </a>
-          </>
-        ) : (
-          <>
-            <button
-              type="button"
-              onClick={() => {
-                window.dispatchEvent(new CustomEvent("metis:toggle-drawer"));
-                setMobileOpen(false);
-              }}
-              title='Open Metis Investment Mentor (Ctrl+Space voice)'
-              className={`w-full flex items-center ${isCompact ? "justify-center px-2" : "justify-between px-2.5"} py-2 rounded-lg text-[13px] font-medium transition ${
-                metisStatus.open
-                  ? "bg-violet-500/15 text-violet-200 border border-violet-500/35"
-                  : "text-slate-300 hover:text-violet-200 hover:bg-violet-500/10 border border-transparent hover:border-violet-500/25"
-              }`}
-            >
-              <span className="flex items-center gap-2.5 min-w-0">
-                <span className={`shrink-0 ${liveActive ? "text-emerald-400" : metisStatus.wakeListening ? "text-cyan-400" : "text-violet-400"}`}>
-                  <Sparkles className="w-4 h-4" />
-                </span>
-                {!isCompact && <span className="truncate">Metis Mentor</span>}
-              </span>
-              {!isCompact && (
-                <span className="flex items-center gap-1.5 shrink-0">
-                  <span
-                    className={`w-2 h-2 rounded-full ${
-                      liveActive
-                        ? "bg-emerald-400 animate-ping"
-                        : metisStatus.wakeListening
-                        ? "bg-cyan-400 animate-pulse"
-                        : "bg-slate-600"
-                    }`}
-                  />
-                  {metisStatus.unreadCount > 0 && (
-                    <span className="px-1.5 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[10px] font-black leading-none">
-                      {metisStatus.unreadCount}
-                    </span>
-                  )}
+        <button
+          type="button"
+          onClick={() => {
+            window.dispatchEvent(new CustomEvent("metis:toggle-drawer"));
+            setMobileOpen(false);
+          }}
+          title='Open Metis Investment Mentor (Ctrl+Space voice)'
+          className={`w-full flex items-center ${isCompact ? "justify-center px-2" : "justify-between px-2.5"} py-2 rounded-lg text-[13px] font-medium transition ${
+            metisStatus.open
+              ? "bg-violet-500/15 text-violet-200 border border-violet-500/35"
+              : "text-slate-300 hover:text-violet-200 hover:bg-violet-500/10 border border-transparent hover:border-violet-500/25"
+          }`}
+        >
+          <span className="flex items-center gap-2.5 min-w-0">
+            <span className={`shrink-0 ${liveActive ? "text-emerald-400" : metisStatus.wakeListening ? "text-cyan-400" : "text-violet-400"}`}>
+              <Sparkles className="w-4 h-4" />
+            </span>
+            {!isCompact && <span className="truncate">Metis Mentor</span>}
+          </span>
+          {!isCompact && (
+            <span className="flex items-center gap-1.5 shrink-0">
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  liveActive
+                    ? "bg-emerald-400 animate-ping"
+                    : metisStatus.wakeListening
+                    ? "bg-cyan-400 animate-pulse"
+                    : "bg-slate-600"
+                }`}
+              />
+              {metisStatus.unreadCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[10px] font-black leading-none">
+                  {metisStatus.unreadCount}
                 </span>
               )}
-            </button>
+            </span>
+          )}
+        </button>
 
-            {alphaLockEnabled && !alphaLocked && onLockAlpha && (
-              <button
-                type="button"
-                onClick={() => {
-                  onLockAlpha();
-                  setMobileOpen(false);
-                }}
-                title="Lock Alpha (PIN required)"
-                className={`w-full flex items-center ${isCompact ? "justify-center px-2" : "px-2.5 gap-2.5"} py-1.5 rounded-lg text-[12px] font-medium text-amber-300 hover:bg-amber-500/15 border border-transparent hover:border-amber-500/30 transition`}
-              >
-                <Lock className="w-3.5 h-3.5 shrink-0" />
-                {!isCompact && <span>Lock Alpha</span>}
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => navClick("#/system")}
-              title="System, AI & Market Refresh Settings"
-              className={`w-full flex items-center ${isCompact ? "justify-center px-2" : "px-2.5 gap-2.5"} py-2 rounded-lg text-[13px] font-medium transition ${
-                isSystemActive
-                  ? "bg-cyan-500/15 text-cyan-200 border border-cyan-500/35"
-                  : "text-slate-300 hover:text-slate-100 hover:bg-slate-800/60 border border-transparent"
-              }`}
-            >
-              <Wrench className="w-4 h-4 shrink-0 text-slate-400" />
-              {!isCompact && <span className="truncate">System Settings</span>}
-            </button>
-          </>
+        {alphaLockEnabled && !alphaLocked && onLockAlpha && (
+          <button
+            type="button"
+            onClick={() => {
+              onLockAlpha();
+              setMobileOpen(false);
+            }}
+            title="Lock Alpha (PIN required)"
+            className={`w-full flex items-center ${isCompact ? "justify-center px-2" : "px-2.5 gap-2.5"} py-1.5 rounded-lg text-[12px] font-medium text-amber-300 hover:bg-amber-500/15 border border-transparent hover:border-amber-500/30 transition`}
+          >
+            <Lock className="w-3.5 h-3.5 shrink-0" />
+            {!isCompact && <span>Lock Alpha</span>}
+          </button>
         )}
+
+        <button
+          type="button"
+          onClick={() => navClick("#/system")}
+          title="System, AI & Market Refresh Settings"
+          className={`w-full flex items-center ${isCompact ? "justify-center px-2" : "px-2.5 gap-2.5"} py-2 rounded-lg text-[13px] font-medium transition ${
+            isSystemActive
+              ? "bg-cyan-500/15 text-cyan-200 border border-cyan-500/35"
+              : "text-slate-300 hover:text-slate-100 hover:bg-slate-800/60 border border-transparent"
+          }`}
+        >
+          <Wrench className="w-4 h-4 shrink-0 text-slate-400" />
+          {!isCompact && <span className="truncate">System Settings</span>}
+        </button>
 
         {!isCompact && (
           <div className="px-2.5 pt-1 flex items-center justify-between text-[10px] font-mono text-slate-500">
@@ -349,7 +303,7 @@ export const AlphaStandaloneSidebar: React.FC<Props> = ({
             </div>
             <span className="inline-flex items-center gap-1">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-              {IS_DEMO_MODE ? "DEMO" : ":8085"}
+              :8085
             </span>
           </div>
         )}
@@ -377,18 +331,14 @@ export const AlphaStandaloneSidebar: React.FC<Props> = ({
           <AlphaLogo size={22} className="shrink-0" />
           <span className="text-sm font-extrabold tracking-tight text-slate-100">Alpha</span>
         </button>
-        {IS_DEMO_MODE ? (
-          <span className="w-8" aria-hidden="true" />
-        ) : (
-          <button
-            type="button"
-            onClick={() => navClick("#/system")}
-            className="p-1.5 rounded-lg text-slate-300 hover:text-cyan-300 hover:bg-slate-800/80 transition"
-            aria-label="System Settings"
-          >
-            <Wrench className="w-4 h-4" />
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={() => navClick("#/system")}
+          className="p-1.5 rounded-lg text-slate-300 hover:text-cyan-300 hover:bg-slate-800/80 transition"
+          aria-label="System Settings"
+        >
+          <Wrench className="w-4 h-4" />
+        </button>
       </div>
 
       {/* Mobile slide-over drawer */}

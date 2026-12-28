@@ -18,7 +18,6 @@ import {
   X,
   Youtube,
 } from "lucide-react";
-import { IS_DEMO_MODE } from "../../../demo/isDemo";
 import { api } from "../api";
 import { DarkSelect } from "../components/DarkSelect";
 import type { PreBuyItem, PreBuyStage, YouTubeAnalysis, YouTubeFeedResponse } from "../types";
@@ -410,26 +409,9 @@ export const YouTubePage: React.FC<Props> = ({
         <div className="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200">
           <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
           <span>
-            {IS_DEMO_MODE ? (
-              <>
-                Illustrative video briefing feed — self-host Alpha (
-                <a
-                  href="https://github.com/dkokoska/alpha-two"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-amber-300 underline font-semibold"
-                >
-                  dkokoska/alpha-two
-                </a>
-                ) for live YouTube &amp; Gemini thesis extraction.
-              </>
-            ) : (
-              <>
-                No Gemini API key configured yet. Add your key in{" "}
-                <strong className="text-amber-300">System Settings &rarr; AI Research (Gemini API)</strong>{" "}
-                to unlock AI thesis, risk, and valuation extraction.
-              </>
-            )}
+            No Gemini API key configured yet. Add your key in{" "}
+            <strong className="text-amber-300">System Settings &rarr; AI Research (Gemini API)</strong>{" "}
+            to unlock AI thesis, risk, and valuation extraction.
           </span>
         </div>
       )}

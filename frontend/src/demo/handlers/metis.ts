@@ -429,6 +429,7 @@ function buildInitialMetisState(): MetisDemoState {
       quiet_hours_enabled: true,
       quiet_hours_start: 22,
       quiet_hours_end: 7,
+      quiet_hours_flash_mode: "silent",
       proactive_morning_brief: true,
       morning_brief_hour: 7,
       proactive_close_wrap: true,
@@ -1018,6 +1019,7 @@ export function handleMetisDemoRequest(req: DemoParsedRequest): unknown | undefi
   if (path === "/api/metis/state") {
     const res: MetisStateResponse = {
       config: st.config,
+      ambient_mood: st.config.ambient_mood || "calm",
       in_quiet_hours: false,
       timer: st.timer,
       desk_pad: st.desk_pad,
@@ -1364,6 +1366,122 @@ export function handleMetisDemoRequest(req: DemoParsedRequest): unknown | undefi
 
   if (path === "/api/metis/briefing/run" && method === "POST") {
     return { created: 1, quiet_hours: false };
+  }
+
+  if (path === "/api/metis/nooner/latest" && method === "GET") {
+    const today = new Date().toISOString().slice(0, 10);
+    const demoEd = {
+      id: 1,
+      edition_date: today,
+      is_weekend: [0, 6].includes(new Date().getDay()),
+      title: `The Nooner · ${today}`,
+      headline: "Midday tape steady; 2 fresh YouTube breakdowns & calm theaters.",
+      summary_md: "**The Nooner**\nDemo midday broadcast ready.",
+      spoken_script: "Good afternoon! Here is your demo Nooner broadcast.",
+      chapters: [
+        {
+          id: "markets",
+          title: "Midday Markets & Portfolio",
+          accent: "emerald",
+          kicker: "MARKETS",
+          spoken_text: "Starting with markets, indices are holding steady at midday.",
+          bullets: ["S&P 500 +0.42%, Nasdaq +0.68% into the lunch hour.", "Demo holdings remain above key support levels."],
+          metrics: [{ label: "Regime", value: "Constructive", tone: "pos" }],
+          links: [{ label: "Open Markets", href: "#/markets", external: false }],
+          sources: ["Credenza Markets Tape", "Alpha Portfolio"],
+        },
+        {
+          id: "youtube",
+          title: "Morning YouTube Highlights",
+          accent: "amber",
+          kicker: "VIDEOS",
+          spoken_text: "Two new videos are summarized from your morning feed.",
+          bullets: ["Macro Check: Rate path commentary ahead of next CPI print.", "Tech Earnings Preview: Margins & capex guidance to watch."],
+          metrics: [{ label: "Videos", value: "2", tone: "info" }],
+          links: [{ label: "Alpha YouTube", href: "#/youtube", external: false }],
+        },
+        {
+          id: "briefcase",
+          title: "Briefcase Breaking Intel",
+          accent: "rose",
+          kicker: "INTEL",
+          spoken_text: "Over on Briefcase, monitored theaters remain calm.",
+          bullets: ["No confirmed escalations across priority corridors."],
+          metrics: [{ label: "Watch Hits", value: "0", tone: "info" }],
+          links: [{ label: "Open Briefcase", href: "#/sitroom/desk", external: false }],
+        },
+        {
+          id: "desk",
+          title: "Desk & Afternoon Radar",
+          accent: "cyan",
+          kicker: "DESK",
+          spoken_text: "Your afternoon task slate is light. Have a great afternoon!",
+          bullets: ["2 open tasks on your desk."],
+          metrics: [{ label: "Open Tasks", value: "2", tone: "info" }],
+          links: [{ label: "Companion Dock", href: "#/companion", external: false }],
+        },
+      ],
+      sources: { youtube_count: 2, watch_count: 0, headline_count: 3, task_open_count: 2 },
+      model_used: "demo",
+      audio_duration_sec: 120,
+      audio_engine: "kokoro",
+      has_audio: false,
+      has_ogg: false,
+      telegram_text_sent: false,
+      telegram_voice_sent: false,
+      played_at: null,
+      created_at: nowIso(),
+      updated_at: nowIso(),
+    };
+    return {
+      edition: demoEd,
+      today_date: today,
+      has_today: true,
+      ready_unplayed: true,
+      recent: [{ edition_date: today, is_weekend: demoEd.is_weekend, title: demoEd.title, headline: demoEd.headline, audio_duration_sec: 120, played_at: null, created_at: demoEd.created_at }],
+    };
+  }
+
+  if (path === "/api/metis/nooner/generate" && method === "POST") {
+    const latest = handleMetisDemoRequest({ path: "/api/metis/nooner/latest", method: "GET", body: null, query: new URLSearchParams() } as DemoParsedRequest);
+    return latest;
+  }
+
+  if (path.startsWith("/api/metis/nooner/") && path.endsWith("/played") && method === "POST") {
+    const latest = handleMetisDemoRequest({ path: "/api/metis/nooner/latest", method: "GET", body: null, query: new URLSearchParams() } as DemoParsedRequest) as Record<string, unknown>;
+    return { ...latest, ready_unplayed: false };
+  }
+
+  if (path.startsWith("/api/metis/nooner/") && path.endsWith("/send-telegram") && method === "POST") {
+    return { ok: true, text_sent: true, voice_sent: false, edition: null };
+  }
+
+  if (path === "/api/metis/listen/status" && method === "GET") {
+    return { available: false, model: "small.en", device: "cpu", compute_type: "int8" };
+  }
+
+  if (path === "/api/metis/listen/transcribe" && method === "POST") {
+    return { text: "Demo transcript chunk captured.", duration_ms: 120, model: "demo" };
+  }
+
+  if (path === "/api/metis/listen/pins" && method === "GET") {
+    return { pins: [] };
+  }
+
+  if (path === "/api/metis/listen/pins" && method === "POST") {
+    const p = (body || {}) as { title?: string; source_label?: string; transcript?: string; edition_date?: string };
+    return {
+      id: 1,
+      edition_date: p.edition_date || new Date().toISOString().slice(0, 10),
+      title: p.title || "Demo Live Capture",
+      source_label: p.source_label || "Tab Audio",
+      transcript: p.transcript || "",
+      created_at: nowIso(),
+    };
+  }
+
+  if (path.startsWith("/api/metis/listen/pins/") && method === "DELETE") {
+    return { ok: true };
   }
 
   if (path === "/api/metis/arcade/action" && method === "POST") {

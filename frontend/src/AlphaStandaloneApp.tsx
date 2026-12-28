@@ -82,13 +82,7 @@ export function AlphaStandaloneApp() {
   const settingsRef = useRef<SystemSettingsPageHandle | null>(null);
   const zoomState = useSurfaceZoom("alpha");
 
-  const route = useMemo(() => {
-    const parsed = matchAlphaHash(hash);
-    if (IS_DEMO_MODE && (parsed.isSystem || parsed.tab === "stocks_agent")) {
-      return { isSystem: false, tab: "home" };
-    }
-    return parsed;
-  }, [hash]);
+  const route = useMemo(() => matchAlphaHash(hash), [hash]);
   const activeTheme = previewTheme ?? uiTheme;
 
   useEffect(() => {
@@ -110,10 +104,6 @@ export function AlphaStandaloneApp() {
   }, []);
 
   useEffect(() => {
-    if (IS_DEMO_MODE) {
-      setAlphaLock({ enabled: false, unlocked: true });
-      return;
-    }
     coreApi
       .getSystemSettings()
       .then((res) => {
@@ -139,20 +129,13 @@ export function AlphaStandaloneApp() {
   }, []);
 
   useEffect(() => {
-    document.title = IS_DEMO_MODE
-      ? "Alpha Demo — AlphasPortal.com"
-      : route.isSystem
-        ? "Alpha — System Settings"
-        : "Alpha — Equity Research & Portfolio Terminal";
+    document.title = route.isSystem
+      ? "Alpha — System Settings"
+      : "Alpha — Equity Research & Portfolio Terminal";
   }, [route.isSystem]);
 
   const handleNavigateHash = useCallback((nextHash: string) => {
-    const requested = nextHash || "#/home";
-    const parsed = matchAlphaHash(requested);
-    const target =
-      IS_DEMO_MODE && (parsed.isSystem || parsed.tab === "stocks_agent")
-        ? "#/home"
-        : requested;
+    const target = nextHash || "#/home";
     if (window.location.hash !== target) {
       window.location.hash = target;
     } else {
@@ -161,12 +144,6 @@ export function AlphaStandaloneApp() {
     if (!matchAlphaHash(target).isSystem) {
       setLastNonSystemHash(target);
     }
-  }, []);
-
-  const handleSelectTheme = useCallback((theme: CredenzaThemeId) => {
-    setUiTheme(theme);
-    writeStoredAlphaTheme(theme);
-    setPreviewTheme(null);
   }, []);
 
   const handleSettingsSaved = useCallback((updated: SystemSettingsResponse) => {
@@ -205,8 +182,6 @@ export function AlphaStandaloneApp() {
           isSystemActive={route.isSystem}
           alphaLocked={Boolean(alphaLock?.enabled && !alphaLock.unlocked)}
           alphaLockEnabled={Boolean(alphaLock?.enabled)}
-          activeTheme={activeTheme}
-          onSelectTheme={handleSelectTheme}
           onLockAlpha={handleLockAlpha}
           onNavigateHash={handleNavigateHash}
         />
@@ -252,14 +227,12 @@ export function AlphaStandaloneApp() {
         onNavigateHash={handleNavigateHash}
       />
 
-      {!IS_DEMO_MODE && (
-        <MetisGlobalWidget
-          activeAppId="stocks"
-          activeTab={route.tab}
-          hash={hash}
-          onNavigateHash={handleNavigateHash}
-        />
-      )}
+      <MetisGlobalWidget
+        activeAppId="stocks"
+        activeTab={route.tab}
+        hash={hash}
+        onNavigateHash={handleNavigateHash}
+      />
 
       <SurfaceZoomHud {...zoomState} />
     </div>
