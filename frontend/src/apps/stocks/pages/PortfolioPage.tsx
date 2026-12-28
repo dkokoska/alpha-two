@@ -30,6 +30,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
+import { IS_DEMO_MODE } from "../../../demo/isDemo";
 import { api } from "../api";
 import { folderTabClass } from "../../../core/components/FolderTabBar";
 import { AiRatingBadge } from "../components/AiRatingBadge";
@@ -3243,28 +3244,30 @@ export const PortfolioPage: React.FC<Props> = ({
                       </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2.5">
-                    {reviewError && <span className="text-xs text-rose-400">{reviewError}</span>}
-                    <button
-                      type="button"
-                      onClick={() => handleRunReview(true, true)}
-                      disabled={reviewLoading}
-                      title="Audit your portfolio strictly on your loaded local model (zero cloud calls)"
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-xs font-semibold disabled:opacity-50 transition"
-                    >
-                      <Cpu className={`w-3.5 h-3.5 ${reviewLoading ? "animate-spin" : ""}`} />
-                      Private Local Audit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleRunReview(false, false)}
-                      disabled={reviewLoading}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-xs font-semibold disabled:opacity-50 transition"
-                    >
-                      <Sparkles className={`w-3.5 h-3.5 ${reviewLoading ? "animate-spin" : ""}`} />
-                      {reviewLoading ? "Analyzing Portfolio..." : "Run AI Portfolio Review"}
-                    </button>
-                  </div>
+                  {!IS_DEMO_MODE && (
+                    <div className="flex items-center gap-2.5">
+                      {reviewError && <span className="text-xs text-rose-400">{reviewError}</span>}
+                      <button
+                        type="button"
+                        onClick={() => handleRunReview(true, true)}
+                        disabled={reviewLoading}
+                        title="Audit your portfolio strictly on your loaded local model (zero cloud calls)"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-xs font-semibold disabled:opacity-50 transition"
+                      >
+                        <Cpu className={`w-3.5 h-3.5 ${reviewLoading ? "animate-spin" : ""}`} />
+                        Private Local Audit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRunReview(false, false)}
+                        disabled={reviewLoading}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-xs font-semibold disabled:opacity-50 transition"
+                      >
+                        <Sparkles className={`w-3.5 h-3.5 ${reviewLoading ? "animate-spin" : ""}`} />
+                        {reviewLoading ? "Analyzing Portfolio..." : "Run AI Portfolio Review"}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )
             )}

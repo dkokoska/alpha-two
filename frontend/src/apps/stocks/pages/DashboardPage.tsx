@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown, Calendar, ChevronDown, ChevronLeft, ChevronRight, Database, GitCompare, Globe, HelpCircle, Plus, RefreshCw, RotateCcw, Search, SlidersHorizontal, Star, TrendingUp, X } from "lucide-react";
+import { IS_DEMO_MODE } from "../../../demo/isDemo";
 import { api } from "../api";
 import type { AcademyMetricContext } from "../components/AcademyMetricDrawer";
 import { AiRatingBadge } from "../components/AiRatingBadge";
@@ -1477,22 +1478,24 @@ export const DashboardPage: React.FC<Props> = ({
                       Full Refresh
                     </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void handleHydrate();
-                      setShowDataTools(false);
-                    }}
-                    disabled={Boolean(hydration?.running)}
-                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 font-medium disabled:opacity-50 transition"
-                  >
-                    <Database className="w-3.5 h-3.5" />
-                    {hydration?.running
-                      ? `Hydrating ${hydration.completed}/${hydration.total}...`
-                      : (hydration?.missing_count ?? 0) > 0
-                      ? `Hydrate Missing (${hydration?.missing_count})`
-                      : "Re-hydrate Fundamentals"}
-                  </button>
+                  {!IS_DEMO_MODE && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void handleHydrate();
+                        setShowDataTools(false);
+                      }}
+                      disabled={Boolean(hydration?.running)}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 font-medium disabled:opacity-50 transition"
+                    >
+                      <Database className="w-3.5 h-3.5" />
+                      {hydration?.running
+                        ? `Hydrating ${hydration.completed}/${hydration.total}...`
+                        : (hydration?.missing_count ?? 0) > 0
+                        ? `Hydrate Missing (${hydration?.missing_count})`
+                        : "Re-hydrate Fundamentals"}
+                    </button>
+                  )}
                 </div>
 
                 {/* Section 2: Price Targets */}

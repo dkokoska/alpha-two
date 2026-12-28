@@ -12,6 +12,7 @@ import {
   RefreshCw,
   Sparkles,
 } from "lucide-react";
+import { IS_DEMO_MODE } from "../../../demo/isDemo";
 import { api } from "../api";
 import {
   isLocalModelName,
@@ -560,7 +561,7 @@ export const MorningBriefCard: React.FC<Props> = ({
 
         {/* Context-Specific Actions */}
         <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
-          {activeDeckTab === "brief" && (
+          {!IS_DEMO_MODE && activeDeckTab === "brief" && (
             <>
               {error && (
                 <span className="text-[11px] text-rose-400 max-w-[180px] truncate" title={error}>
@@ -647,16 +648,18 @@ export const MorningBriefCard: React.FC<Props> = ({
 
           {activeDeckTab === "ranker" && (
             <>
-              {modelToggleButton}
-              <button
-                type="button"
-                onClick={() => void handleRunRankerOnly()}
-                disabled={loading}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-500/45 text-indigo-200 text-[11px] font-semibold disabled:opacity-50 transition"
-              >
-                <RefreshCw className={`w-3 h-3 ${busyAction === "rank_only" ? "animate-spin" : ""}`} />
-                {busyAction === "rank_only" ? "Ranking..." : ranker ? "Re-Rank" : "Run Ranker"}
-              </button>
+              {!IS_DEMO_MODE && modelToggleButton}
+              {!IS_DEMO_MODE && (
+                <button
+                  type="button"
+                  onClick={() => void handleRunRankerOnly()}
+                  disabled={loading}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-500/45 text-indigo-200 text-[11px] font-semibold disabled:opacity-50 transition"
+                >
+                  <RefreshCw className={`w-3 h-3 ${busyAction === "rank_only" ? "animate-spin" : ""}`} />
+                  {busyAction === "rank_only" ? "Ranking..." : ranker ? "Re-Rank" : "Run Ranker"}
+                </button>
+              )}
               {onOpenPreBuyRanker && (
                 <button
                   type="button"
@@ -669,7 +672,7 @@ export const MorningBriefCard: React.FC<Props> = ({
             </>
           )}
 
-          {activeDeckTab === "sweep" && onRunLocalDigest && (
+          {!IS_DEMO_MODE && activeDeckTab === "sweep" && onRunLocalDigest && (
             <button
               type="button"
               disabled={localDigestLoading}
@@ -702,28 +705,32 @@ export const MorningBriefCard: React.FC<Props> = ({
                 <div>
                   <div className="font-semibold text-slate-200">No Desk Brief generated yet today</div>
                   <div className="text-[11px] text-slate-400 mt-0.5">
-                    Generate a morning baseline + intraday check-ins tied to your Portfolio, Antechamber queue &amp; 2–5D Tactical tape.
+                    {IS_DEMO_MODE
+                      ? "Self-host Alpha (dkokoska/alpha-two) with Ollama or Gemini to generate live morning briefs & intraday check-ins."
+                      : "Generate a morning baseline + intraday check-ins tied to your Portfolio, Antechamber queue & 2–5D Tactical tape."}
                   </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => void handleGenerate(false)}
-                    disabled={loading}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 font-semibold disabled:opacity-50"
-                  >
-                    <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
-                    Generate Brief
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleBriefAndRank("generate")}
-                    disabled={loading}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/45 text-cyan-200 font-semibold disabled:opacity-50"
-                  >
-                    Brief + Rank
-                  </button>
-                </div>
+                {!IS_DEMO_MODE && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void handleGenerate(false)}
+                      disabled={loading}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 font-semibold disabled:opacity-50"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+                      Generate Brief
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleBriefAndRank("generate")}
+                      disabled={loading}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/45 text-cyan-200 font-semibold disabled:opacity-50"
+                    >
+                      Brief + Rank
+                    </button>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="space-y-3">

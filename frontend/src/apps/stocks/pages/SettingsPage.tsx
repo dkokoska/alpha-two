@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Activity, BookOpen, CheckCircle2, FlaskConical, History, Plus, RefreshCw, RotateCcw, Save, ShieldCheck, Sliders, X } from "lucide-react";
 import { FolderTabShell } from "../../../core/components/FolderTabBar";
+import { IS_DEMO_MODE } from "../../../demo/isDemo";
 import { api } from "../api";
 import {
   guardrailPrefsFromSettings,
@@ -1157,7 +1158,9 @@ export const SettingsPage: React.FC<Props> = ({
               className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-slate-100"
             />
             <span className="text-[11px] text-slate-400 block pt-0.5">
-              Synced with System Settings (1Y technicals &amp; scores). Fast Work-Hours ticker refresh is configured in System Settings.
+              {IS_DEMO_MODE
+                ? "Saved in your browser demo (localStorage). Self-host Alpha for scheduled live refreshes."
+                : "Synced with System Settings (1Y technicals & scores). Fast Work-Hours ticker refresh is configured in System Settings."}
             </span>
           </label>
         </div>
@@ -1270,7 +1273,9 @@ export const SettingsPage: React.FC<Props> = ({
             </h2>
           </div>
           <p className="text-xs text-slate-400">
-            Saved in SQLite and shared across Portfolio trades, Pre-Buy promotions, Endgame checks, and Metis stress tests.
+            {IS_DEMO_MODE
+              ? "Saved in your browser demo (localStorage) and shared across Portfolio trades, Pre-Buy promotions, and Endgame checks."
+              : "Saved in SQLite and shared across Portfolio trades, Pre-Buy promotions, Endgame checks, and Metis stress tests."}
           </p>
         </div>
 
@@ -1373,18 +1378,22 @@ export const SettingsPage: React.FC<Props> = ({
               </h2>
             </div>
             <p className="text-xs text-slate-400">
-              Separates your Opportunistic Barbell safety reserve from deployable equity cash, enforces sector/beta & buy hurdles, and syncs personal rules across Alpha AI & Metis.
+              {IS_DEMO_MODE
+                ? "Separates your Opportunistic Barbell safety reserve from deployable equity cash and enforces sector/beta & buy hurdles in this browser sandbox."
+                : "Separates your Opportunistic Barbell safety reserve from deployable equity cash, enforces sector/beta & buy hurdles, and syncs personal rules across Alpha AI & Metis."}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => void handleSyncMetisRules()}
-            disabled={syncingMetis}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-200 font-medium disabled:opacity-50"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${syncingMetis ? "animate-spin text-cyan-400" : ""}`} />
-            {syncingMetis ? "Syncing..." : "Sync from Metis"}
-          </button>
+          {!IS_DEMO_MODE && (
+            <button
+              type="button"
+              onClick={() => void handleSyncMetisRules()}
+              disabled={syncingMetis}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-200 font-medium disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${syncingMetis ? "animate-spin text-cyan-400" : ""}`} />
+              {syncingMetis ? "Syncing..." : "Sync from Metis"}
+            </button>
+          )}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { Briefcase, Gauge, Home, LayoutDashboard, Sparkles } from "lucide-react";
+import { Briefcase, Flag, Gauge, Home, LayoutDashboard, Sparkles } from "lucide-react";
+import { IS_DEMO_MODE } from "./demo/isDemo";
 
 interface Props {
   activeTab: string;
@@ -62,21 +63,32 @@ export const AlphaMobileBottomNav: React.FC<Props> = ({
           <Gauge className="w-[18px] h-[18px]" />
           <span>Markets</span>
         </button>
-        <button
-          type="button"
-          onClick={() => window.dispatchEvent(new CustomEvent("metis:toggle-drawer"))}
-          className={`relative flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition touch-manipulation active:scale-95 ${
-            metisOpen ? "text-violet-300" : "text-slate-400 hover:text-violet-200"
-          }`}
-        >
-          <Sparkles className="w-[18px] h-[18px]" />
-          <span>Metis</span>
-          {unreadCount > 0 && (
-            <span className="absolute top-1.5 right-3 min-w-[15px] h-[15px] px-1 rounded-full bg-amber-500 text-slate-950 text-[9px] font-black leading-[15px] text-center">
-              {unreadCount}
-            </span>
-          )}
-        </button>
+        {IS_DEMO_MODE ? (
+          <button
+            type="button"
+            onClick={() => onNavigateHash("#/endgame")}
+            className={itemCls(!isSystemActive && activeTab === "endgame")}
+          >
+            <Flag className="w-[18px] h-[18px]" />
+            <span>Endgame</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent("metis:toggle-drawer"))}
+            className={`relative flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition touch-manipulation active:scale-95 ${
+              metisOpen ? "text-violet-300" : "text-slate-400 hover:text-violet-200"
+            }`}
+          >
+            <Sparkles className="w-[18px] h-[18px]" />
+            <span>Metis</span>
+            {unreadCount > 0 && (
+              <span className="absolute top-1.5 right-3 min-w-[15px] h-[15px] px-1 rounded-full bg-amber-500 text-slate-950 text-[9px] font-black leading-[15px] text-center">
+                {unreadCount}
+              </span>
+            )}
+          </button>
+        )}
       </div>
     </nav>
   );
