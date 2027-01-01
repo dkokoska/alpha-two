@@ -638,6 +638,18 @@ def _execute_job_handler(
                 get_macro_horizon(aconn, force_refresh=False)
             except Exception:
                 pass
+            try:
+                from ..apps.stocks.ai_diffusion import get_ai_diffusion
+
+                get_ai_diffusion(aconn, force_refresh=False)
+            except Exception:
+                pass
+            try:
+                from ..apps.stocks.ai_credit import get_ai_credit
+
+                get_ai_credit(aconn, force_refresh=False)
+            except Exception:
+                pass
         msg = f"{res.get('refreshed', 0)} stocks rescored"
         if res.get("failed"):
             msg += f" ({res['failed']} failed)"
@@ -728,7 +740,18 @@ def _execute_job_handler(
             if not due:
                 return f"Skipped: {reason}"
             res = run_metis_portfolio_session(aconn, force=False, core_conn=conn)
-        return str(res.get("summary") or "Metis Portfolio session completed")
+        summary = str(res.get("summary") or "Metis Portfolio session completed")
+        try:
+            from .metis_mnemosyne import run_evening_closeout
+
+            with background_local_llm_scope():
+                c_res = run_evening_closeout(conn, force=False, pick_session=res.get("session"))
+            if not c_res.get("skipped"):
+                ep_title = (c_res.get("episode") or {}).get("title") or "saved"
+                summary = f"{summary} · Closeout: {ep_title}"
+        except Exception:
+            pass
+        return summary
 
     if job_id == "sitroom_local_triage":
         from ..apps.sitroom.ai_brief import run_local_triage_and_sitreps
@@ -790,6 +813,12 @@ def _execute_job_handler(
         with background_local_llm_scope():
             res = consolidate_metis_memories(conn, force=False)
         return str(res.get("summary") or f"{res.get('auto_saved', 0)} saved, {res.get('staged', 0)} staged")
+
+    if job_id == "metis_mnemosyne_cycle":
+        from .metis_mnemosyne import run_mnemosyne_cycle
+
+        with background_local_llm_scope():
+            return run_mnemosyne_cycle(conn)
 
     if job_id == "photos_library_scan":
         from ..apps.photos.db import init_photos_db
